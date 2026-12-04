@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import type { PodcastEpisode } from '../types/study';
+import { apiUrl } from '../utils/apiClient';
 
 interface PodcastViewProps {
   episodes: PodcastEpisode[];
@@ -128,7 +129,7 @@ export const PodcastView: React.FC<PodcastViewProps> = ({
     setTtsError('');
     setSynthesizing(true);
     try {
-      const res = await fetch('/api/ai/synthesize-podcast', {
+      const res = await fetch(apiUrl('/api/ai/synthesize-podcast'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ lines: episode.lines }),
@@ -156,7 +157,7 @@ export const PodcastView: React.FC<PodcastViewProps> = ({
     }
     setGeneratingScript(true);
     try {
-      const res = await fetch('/api/ai/generate-podcast-script', {
+      const res = await fetch(apiUrl('/api/ai/generate-podcast-script'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ topic: topicInput.trim() }),

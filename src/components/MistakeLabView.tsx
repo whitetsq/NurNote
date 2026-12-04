@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { MISTAKE_SAMPLES } from '../data/nursingSeed';
 import type { MistakeRecord, NursingSubject } from '../types/study';
+import { apiUrl } from '../utils/apiClient';
 
 interface MistakeLabViewProps {
   mistakes: MistakeRecord[];
@@ -80,7 +81,7 @@ export const MistakeLabView: React.FC<MistakeLabViewProps> = ({
 
     setAnalyzing(true);
     try {
-      const res = await fetch('/api/ai/analyze-mistake', {
+      const res = await fetch(apiUrl('/api/ai/analyze-mistake'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

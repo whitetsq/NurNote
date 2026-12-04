@@ -14,18 +14,6 @@ test('resolveAiProviders uses DeepSeek V4.1 Flash (deepseek-flash) for both text
   assert.equal(resolved.deepseekModel, 'deepseek-flash');
 });
 
-test('resolveAiProviders respects explicit domestic VISION_API_KEY override', () => {
-  const resolved = resolveAiProviders({
-    deepseekApiKey: 'sk-ds-test',
-    visionApiKey: 'sk-qwen-test',
-    geminiApiKey: 'gm-test',
-  });
-  assert.equal(resolved.textProvider, 'deepseek');
-  assert.equal(resolved.visionProvider, 'domestic-vision');
-  assert.equal(resolved.deepseekModel, 'deepseek-flash');
-  assert.equal(resolved.visionModel, 'qwen-vl-max');
-});
-
 test('resolveAiProviders falls back cleanly to Gemini when DeepSeek is unset', () => {
   const resolved = resolveAiProviders({ geminiApiKey: 'gm-only' });
   assert.equal(resolved.textProvider, 'gemini');

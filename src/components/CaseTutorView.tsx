@@ -11,6 +11,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { ClinicalCase, NursingSubject } from '../types/study';
+import { apiUrl } from '../utils/apiClient';
 
 interface CaseTutorViewProps {
   cases: ClinicalCase[];
@@ -98,7 +99,7 @@ export const CaseTutorView: React.FC<CaseTutorViewProps> = ({
     setChatLoading(true);
 
     try {
-      const res = await fetch('/api/ai/case-tutor', {
+      const res = await fetch(apiUrl('/api/ai/case-tutor'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -132,7 +133,7 @@ export const CaseTutorView: React.FC<CaseTutorViewProps> = ({
     }
     setGeneratingCase(true);
     try {
-      const res = await fetch('/api/ai/generate-case', {
+      const res = await fetch(apiUrl('/api/ai/generate-case'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ topic: customTopic.trim() }),

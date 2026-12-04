@@ -17,6 +17,7 @@ import {
   type NursingSubject,
   type StudyFlashcard,
 } from '../types/study';
+import { apiUrl } from '../utils/apiClient';
 import { getDueCards, getSchedulingPreview } from '../utils/fsrsEngine';
 
 interface FlashcardViewProps {
@@ -177,7 +178,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
 
     setGenerating(true);
     try {
-      const res = await fetch('/api/ai/generate-cards', {
+      const res = await fetch(apiUrl('/api/ai/generate-cards'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

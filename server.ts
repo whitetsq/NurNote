@@ -19,9 +19,6 @@ function getProviders() {
     deepseekApiKey: process.env.DEEPSEEK_API_KEY,
     deepseekBaseUrl: process.env.DEEPSEEK_BASE_URL,
     deepseekModel: process.env.DEEPSEEK_MODEL,
-    visionApiKey: process.env.VISION_API_KEY,
-    visionBaseUrl: process.env.VISION_BASE_URL,
-    visionModel: process.env.VISION_MODEL,
     geminiApiKey: process.env.GEMINI_API_KEY,
   });
 }
@@ -117,76 +114,11 @@ async function callDeepSeekChat(params: {
   return content;
 }
 
-async function extractTextFromImageViaDomesticVision(
-  imageBase64: string,
-  imageMimeType: string,
-  instruction: string
-): Promise<string> {
-  const p = getProviders();
-  const apiKey = process.env.VISION_API_KEY?.trim();
-  if (!apiKey) throw new Error('VISION_NOT_CONFIGURED');
-
-  const res = await fetch(`${p.visionBaseUrl}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model: p.visionModel,
-      messages: [
-        {
-          role: 'user',
-          content: [
-            {
-              type: 'image_url',
-              image_url: {
-                url: `data:${imageMimeType || 'image/jpeg'};base64,${imageBase64}`,
-              },
-            },
-            {
-              type: 'text',
-              text: instruction,
-            },
-          ],
-        },
-      ],
-    }),
-  });
-
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    throw new Error(`视觉识图模型请求失败 (${res.status}): ${errText.slice(0, 160)}`);
-  }
-  const data = (await res.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
-  };
-  return (data.choices?.[0]?.message?.content ?? '').trim();
-}
-
-async function extractTextFromImageOrPdf(
+async function extractTextFromPdfFallback(
   fileBase64: string,
-  fileMimeType: string,
   instruction: string
 ): Promise<string> {
-  const p = getProviders();
-  const isPdf = fileMimeType === 'application/pdf';
-
-  if (!isPdf && p.visionProvider === 'domestic-vision') {
-    return extractTextFromImageViaDomesticVision(fileBase64, fileMimeType, instruction);
-  }
-
-  if (!isPdf && p.visionProvider === 'deepseek') {
-    return callDeepSeekChat({
-      systemInstruction: '你是高精度医学考试识图助手，请完整提取图片中的题干、选项、检验数值与考点，不要遗漏数字和单位。',
-      userContent: instruction,
-      imageBase64: fileBase64,
-      imageMimeType: fileMimeType || 'image/jpeg',
-      expectJson: false,
-    });
-  }
-
-  if (p.visionProvider === 'gemini' || (isPdf && process.env.GEMINI_API_KEY)) {
+  if (process.env.GEMINI_API_KEY) {
     const ai = getGeminiClient();
     const res = await ai.models.generateContent({
       model: 'gemini-4-hydrogen',
@@ -194,7 +126,7 @@ async function extractTextFromImageOrPdf(
         parts: [
           {
             inlineData: {
-              mimeType: fileMimeType || 'image/jpeg',
+              mimeType: 'application/pdf',
               data: fileBase64,
             },
           },
@@ -204,8 +136,7 @@ async function extractTextFromImageOrPdf(
     });
     return (res.text ?? '').trim();
   }
-
-  throw new Error(isPdf ? 'PDF_VISION_NOT_CONFIGURED' : 'VISION_NOT_CONFIGURED');
+  throw new Error('PDF_NOT_SUPPORTED');
 }
 
 function formatAiError(error: unknown): { status: number; message: string } {
@@ -213,21 +144,14 @@ function formatAiError(error: unknown): { status: number; message: string } {
     if (error.message === 'NO_AI_KEY') {
       return {
         status: 503,
-        message: '尚未配置 AI 密钥，请在 Settings > Secrets 中填入 DEEPSEEK_API_KEY 后使用。',
+        message: '尚未配置 DeepSeek 密钥，请在环境变量中填入 DEEPSEEK_API_KEY 后使用。',
       };
     }
-    if (error.message === 'VISION_NOT_CONFIGURED') {
+    if (error.message === 'PDF_NOT_SUPPORTED') {
       return {
         status: 400,
         message:
-          '当前已启用 DeepSeek 纯文本引擎，暂未配置国内视觉识图接口（VISION_API_KEY）。你可以直接用手机相册长按图片复制文字粘贴进来拆解，或在 Secrets 中配置通义千问/豆包视觉接口。',
-      };
-    }
-    if (error.message === 'PDF_VISION_NOT_CONFIGURED') {
-      return {
-        status: 400,
-        message:
-          '当前纯 DeepSeek 模式暂不支持直接解析二进制 PDF，请上传 TXT/Markdown 笔记或复制讲义文字粘贴后一键制卡。',
+          '讲义照片与文字已支持 DeepSeek 直接识图制卡；PDF 文件请截图上传，或复制讲义文字粘贴后一键制卡。',
       };
     }
     if (error.message === 'TTS_NOT_CONFIGURED') {
@@ -260,6 +184,36 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '15mb' }));
 
+  // Allow Capacitor Android WebView origins (https://localhost, http://localhost, capacitor://localhost)
+  // plus any custom CORS_ORIGIN configured on the user's server.
+  app.use('/api', (req, res, next) => {
+    const origin = req.headers.origin;
+    const configured = process.env.CORS_ORIGIN?.trim();
+    const defaultAllowed = new Set([
+      'https://localhost',
+      'http://localhost',
+      'capacitor://localhost',
+      'ionic://localhost',
+    ]);
+
+    if (origin) {
+      if (
+        configured === '*' ||
+        (configured && configured.split(',').map((s) => s.trim()).includes(origin)) ||
+        defaultAllowed.has(origin)
+      ) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Vary', 'Origin');
+      }
+    }
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization');
+    if (req.method === 'OPTIONS') {
+      return res.sendStatus(204);
+    }
+    next();
+  });
+
   app.get('/api/health', (_req, res) => {
     const p = getProviders();
     res.json({
@@ -291,19 +245,7 @@ async function startServer() {
         throw new Error('NO_AI_KEY');
       }
 
-      // If an external domestic vision model is explicitly configured, extract text first;
-      // if DeepSeek V4.1 Flash handles both text + vision natively, pass the image inline in 1 call!
-      const passImageInlineToDeepSeek =
-        Boolean(imageBase64) && p.textProvider === 'deepseek' && p.visionProvider === 'deepseek';
-
-      if (imageBase64 && !passImageInlineToDeepSeek && p.textProvider === 'deepseek') {
-        const ocrText = await extractTextFromImageOrPdf(
-          imageBase64,
-          imageMimeType || 'image/jpeg',
-          '请完整、准确地识别这张护理考试题目图片中的全部题干文字、选项和检验数值，不要遗漏数字和单位，直接输出纯文本。'
-        );
-        cleanedText = [ocrText, cleanedText].filter(Boolean).join('\n\n用户补充：');
-      }
+      const passImageInlineToDeepSeek = Boolean(imageBase64) && p.textProvider === 'deepseek';
 
       const systemInstruction =
         '你是中国卫生专业技术资格考试（初级护师·护理学初级师 203）金牌带教老师。请严格返回合法 JSON 对象，字段必须完整且医学表述严谨，紧扣卫健委最新考纲。';
@@ -430,10 +372,13 @@ ${cleanedText ? `题目文字/补充：\n${cleanedText}` : '请直接根据图�
         throw new Error('NO_AI_KEY');
       }
 
-      if (fileBase64 && (p.textProvider === 'deepseek' || p.visionProvider === 'domestic-vision')) {
-        const extracted = await extractTextFromImageOrPdf(
+      const isPdf = fileMimeType === 'application/pdf';
+      const passImageInlineToDeepSeek =
+        Boolean(fileBase64) && !isPdf && p.textProvider === 'deepseek';
+
+      if (fileBase64 && isPdf && p.textProvider === 'deepseek') {
+        const extracted = await extractTextFromPdfFallback(
           fileBase64,
-          fileMimeType || 'application/pdf',
           '请提取这份护师备考讲义中的所有核心医学考点、数值、鉴别要点和护理措施，输出清晰的纯文本摘要。'
         );
         cleanedNotes = [extracted, cleanedNotes].filter(Boolean).join('\n\n补充笔记：');
@@ -441,7 +386,7 @@ ${cleanedText ? `题目文字/补充：\n${cleanedText}` : '请直接根据图�
 
       const systemInstruction =
         '你是初级护师考试制卡专家，擅长将讲义提炼为高留存率的主动回忆闪卡与顺口溜口诀。严格返回合法 JSON 对象。';
-      const prompt = `请将以下资料提炼为 ${targetCount} 张初级护师高频闪卡，严格返回如下 JSON 格式：
+      const prompt = `请将以下资料${passImageInlineToDeepSeek ? '（见附图讲义与补充文字）' : ''}提炼为 ${targetCount} 张初级护师高频闪卡，严格返回如下 JSON 格式：
 {
   "cards": [
     {
@@ -455,14 +400,15 @@ ${cleanedText ? `题目文字/补充：\n${cleanedText}` : '请直接根据图�
   ]
 }
 
-${fileName ? `来源文件：${fileName}\n` : ''}${subjectHint ? `优先科目：${subjectHint}\n` : ''}学习资料：
-${cleanedNotes.slice(0, 8000)}`;
+${fileName ? `来源文件：${fileName}\n` : ''}${subjectHint ? `优先科目：${subjectHint}\n` : ''}${cleanedNotes ? `学习资料：\n${cleanedNotes.slice(0, 8000)}` : '请直接根据附图中的讲义/笔记内容提炼高频闪卡。'}`;
 
       let cardsRaw: Array<Record<string, unknown>> = [];
       if (p.textProvider === 'deepseek') {
         const raw = await callDeepSeekChat({
           systemInstruction,
           userContent: prompt,
+          imageBase64: passImageInlineToDeepSeek ? fileBase64 : undefined,
+          imageMimeType: passImageInlineToDeepSeek ? fileMimeType : undefined,
           expectJson: true,
         });
         const obj = extractJsonFromLlmText<{ cards?: Array<Record<string, unknown>> }>(raw);

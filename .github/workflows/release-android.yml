@@ -1,0 +1,144 @@
+name: Build & Release Android APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: '版本号（例如 v1.0.0）'
+        required: false
+        default: 'v1.0.0'
+      api_base_url:
+        description: '后端服务地址（留空则使用仓库 Secret VITE_API_BASE_URL）'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Resolve build version & API base URL
+        id: meta
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version_name }}
+          INPUT_API_URL: ${{ inputs.api_base_url }}
+          SECRET_API_URL: ${{ secrets.VITE_API_BASE_URL }}
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            RAW_TAG="${GITHUB_REF_NAME}"
+          else
+            RAW_TAG="${INPUT_VERSION:-v1.0.0}"
+          fi
+          CLEAN_VER="${RAW_TAG#v}"
+          echo "tag=${RAW_TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${CLEAN_VER}" >> "$GITHUB_OUTPUT"
+          echo "api_url=${INPUT_API_URL:-$SECRET_API_URL}" >> "$GITHUB_OUTPUT"
+          echo "Building NurNote ${RAW_TAG} (API_BASE_URL set: $([[ -n "${INPUT_API_URL:-$SECRET_API_URL}" ]] && echo yes || echo no))"
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Build web frontend bundle
+        env:
+          VITE_API_BASE_URL: ${{ steps.meta.outputs.api_url }}
+        run: npm run build
+
+      - name: Prepare Capacitor Android project
+        run: |
+          npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          npx cap add android
+          npx cap sync android
+
+      - name: Generate Android app icon from PWA icon
+        run: |
+          mkdir -p resources
+          cp public/pwa-512x512.png resources/icon-only.png
+          cp public/pwa-512x512.png resources/icon-foreground.png
+          cp public/pwa-512x512.png resources/icon-background.png
+          npx --yes @capacitor/assets generate --android || echo "Skipped custom icon generation, using default icon"
+
+      - name: Configure Android manifest cleartext & version
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+          RUN_NUM: ${{ github.run_number }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const manifestPath = "android/app/src/main/AndroidManifest.xml";
+            let manifest = fs.readFileSync(manifestPath, "utf8");
+            if (!manifest.includes("usesCleartextTraffic")) {
+              manifest = manifest.replace(
+                "<application",
+                "<application\n        android:usesCleartextTraffic=\"true\""
+              );
+              fs.writeFileSync(manifestPath, manifest);
+            }
+
+            const gradlePath = "android/app/build.gradle";
+            let gradle = fs.readFileSync(gradlePath, "utf8");
+            const ver = process.env.APP_VERSION || "1.0.0";
+            const code = Number(process.env.RUN_NUM || "1");
+            gradle = gradle
+              .replace(/versionCode\s+\d+/, `versionCode ${code}`)
+              .replace(/versionName\s+"[^"]+"/, `versionName "${ver}"`);
+            fs.writeFileSync(gradlePath, gradle);
+          '
+
+      - name: Compile Android APK
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          TAG_NAME: ${{ steps.meta.outputs.tag }}
+        run: |
+          mkdir -p release-output
+          chmod +x android/gradlew
+          if [[ -n "$ANDROID_KEYSTORE_BASE64" ]]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$GITHUB_WORKSPACE/android/app/release.keystore"
+            (cd android && ./gradlew assembleRelease \
+              -Pandroid.injected.signing.store.file="$GITHUB_WORKSPACE/android/app/release.keystore" \
+              -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
+              -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD")
+            cp android/app/build/outputs/apk/release/app-release.apk "release-output/NurNote-${TAG_NAME}.apk"
+          else
+            (cd android && ./gradlew assembleDebug)
+            cp android/app/build/outputs/apk/debug/app-debug.apk "release-output/NurNote-${TAG_NAME}.apk"
+          fi
+          ls -lh release-output/
+
+      - name: Upload APK workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NurNote-${{ steps.meta.outputs.tag }}-apk
+          path: release-output/*.apk
+
+      - name: Attach APK to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-output/*.apk

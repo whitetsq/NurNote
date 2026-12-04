@@ -1,0 +1,9 @@
+node_modules
+dist
+android
+release-output
+.env
+.env.*
+!.env.example
+.git
+.playwright-cli
