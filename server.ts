@@ -17,6 +17,8 @@ import {
   AnalyzeMistakeRequestSchema,
   AnalyzeMistakeResponseSchema,
   CaseTutorRequestSchema,
+  DraftKnowledgeEntryRequestSchema,
+  DraftKnowledgeEntryResponseSchema,
   GenerateCardsRequestSchema,
   GenerateCardsResponseSchema,
   GenerateCaseRequestSchema,
@@ -1060,6 +1062,83 @@ ${fileName ? `来源文件：${fileName}\n` : ''}${subjectHint ? `优先科目�
       }
 
       res.json(validated.data);
+    } catch (err) {
+      const formatted = formatAiError(err);
+      res.status(formatted.status).json({ code: formatted.code, error: formatted.message });
+    }
+  });
+
+  // 5b. Lightweight Course Companion: Draft a Structured KnowledgeEntry from Lesson Notes
+  app.post('/api/ai/draft-knowledge', async (req, res) => {
+    const abortCtrl = attachRequestAbort(req);
+    try {
+      const reqCheck = DraftKnowledgeEntryRequestSchema.safeParse(req.body);
+      if (!reqCheck.success) {
+        return res.status(400).json({
+          code: 'INVALID_INPUT',
+          error: reqCheck.error.issues[0]?.message || '请输入想整理的知识点或听课笔记。',
+        });
+      }
+
+      const { topicOrNote, subjectHint, chapterHint } = reqCheck.data;
+      const p = getProviders();
+      if (p.textProvider === 'none') {
+        throw new StructuredAiError('NO_AI_KEY', '尚未配置 DeepSeek 密钥。', 503);
+      }
+
+      const systemInstruction =
+        '你是初级护师随身记忆词典编委，负责把学员听网课（如陶老师系统课）时难记的零散内容，整理成极简、准确、适合手机随时查阅和背诵的词条草稿。严格返回合法 JSON 对象，禁止长篇大论。';
+      const prompt = `请将下面这条初级护师听课笔记或难记知识点，整理成 1 条结构化词典草稿，严格返回以下 JSON：
+{
+  "title": "6-20字清晰词条名",
+  "aliases": ["常用简称/药物/高频搜索词1", "关键词2"],
+  "subject": "基础知识 / 相关专业知识 / 专业知识 / 专业实践能力 之一",
+  "chapter": "系统 · 章节名",
+  "summary": "1-2句一句话理解（直接说清核心机制或红线）",
+  "keyPoints": ["考试重点1（尽量含准确数值或条件）", "考试重点2", "考试重点3"],
+  "mnemonic": "1句朗朗上口的顺口溜口诀",
+  "comparisons": [
+    { "versus": "易混淆概念A vs 概念B", "distinction": "一句话核心鉴别点" }
+  ],
+  "suggestedCloze": "把最易考的1-3个数值或关键词用 {{...}} 挖空的一句填空题"
+}
+
+${subjectHint ? `当前跟学科目：${subjectHint}\n` : ''}${chapterHint ? `当前跟学章节：${chapterHint}\n` : ''}学员记录内容：
+${topicOrNote}`;
+
+      let rawObj: unknown;
+      if (p.textProvider === 'deepseek') {
+        const raw = await callDeepSeekChat({
+          systemInstruction,
+          userContent: prompt,
+          expectJson: true,
+          maxTokens: 1600,
+          signal: abortCtrl.signal,
+        });
+        rawObj = extractJsonFromLlmText(raw);
+      } else {
+        const ai = getGeminiClient();
+        const response = await ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: `${systemInstruction}\n\n${prompt}`,
+          config: { responseMimeType: 'application/json' },
+        });
+        rawObj = extractJsonFromLlmText(response.text ?? '{}');
+      }
+
+      const validated = DraftKnowledgeEntryResponseSchema.safeParse(rawObj);
+      if (!validated.success) {
+        throw new StructuredAiError(
+          'AI_SCHEMA_INVALID',
+          'AI 整理的词条结构不完整，已自动拦截，请补充关键描述后再试。',
+          502
+        );
+      }
+
+      res.json({
+        ...validated.data,
+        verificationStatus: 'ai-unverified',
+      });
     } catch (err) {
       const formatted = formatAiError(err);
       res.status(formatted.status).json({ code: formatted.code, error: formatted.message });

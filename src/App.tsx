@@ -1,30 +1,30 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  BookMarked,
   BookOpen,
   CalendarCheck2,
-  Camera,
+  ClipboardCheck,
   Headphones,
   Moon,
   ShieldCheck,
-  Stethoscope,
   Sun,
   X,
 } from 'lucide-react';
-import { CaseTutorView } from './components/CaseTutorView';
 import { FlashcardView } from './components/FlashcardView';
-import { MistakeLabView } from './components/MistakeLabView';
+import { KnowledgeDictionaryView } from './components/KnowledgeDictionaryView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import {
   hasSeenPermissionGuide,
   PermissionGuideModal,
 } from './components/PermissionGuideModal';
 import { PodcastView } from './components/PodcastView';
+import { PracticeHubView, type PracticeSubTab } from './components/PracticeHubView';
 import { SettingsModal, type AuthStatusPayload } from './components/SettingsModal';
 import { TodayView, type AppTab } from './components/TodayView';
 import { UpdateModal } from './components/UpdateModal';
 import { useStudyStore } from './hooks/useStudyStore';
-import type { NursingSubject } from './types/study';
+import type { MicroSessionMinutes, NursingSubject } from './types/study';
 import { apiFetch } from './utils/apiClient';
 import {
   getSkippedApkVersion,
@@ -46,10 +46,10 @@ const NAV_ITEMS: Array<{
   mobileLabel: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'today', label: '今日计划', mobileLabel: '今日', icon: CalendarCheck2 },
-  { id: 'cards', label: '口诀闪卡', mobileLabel: '闪卡', icon: BookOpen },
-  { id: 'mistakes', label: '拍题拆解', mobileLabel: '拍题', icon: Camera },
-  { id: 'cases', label: 'A3/A4病例', mobileLabel: '病例', icon: Stethoscope },
+  { id: 'today', label: '今日记忆', mobileLabel: '今日', icon: CalendarCheck2 },
+  { id: 'knowledge', label: '知识词典', mobileLabel: '知识', icon: BookMarked },
+  { id: 'memory', label: '记忆卡片', mobileLabel: '记忆', icon: BookOpen },
+  { id: 'practice', label: '错题与练习', mobileLabel: '练习', icon: ClipboardCheck },
 ];
 
 // Guard against duplicate startup release checks across re-mounts or tab switches
@@ -59,6 +59,11 @@ export default function App() {
   const store = useStudyStore();
   const [activeTab, setActiveTab] = useState<AppTab>('today');
   const [cardSubjectHint, setCardSubjectHint] = useState<NursingSubject | '全部'>('全部');
+  const [knowledgeQueryHint, setKnowledgeQueryHint] = useState('');
+  const [knowledgeEntryHint, setKnowledgeEntryHint] = useState<string | null>(null);
+  const [knowledgeStarredHint, setKnowledgeStarredHint] = useState(false);
+  const [knowledgeNavNonce, setKnowledgeNavNonce] = useState(0);
+  const [practiceSubTab, setPracticeSubTab] = useState<PracticeSubTab>('mistakes');
   const [showAudioDrawer, setShowAudioDrawer] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showPermissionGuide, setShowPermissionGuide] = useState(() => !hasSeenPermissionGuide());
@@ -94,7 +99,7 @@ export default function App() {
     };
   }, []);
 
-  // Once-per-launch async official GitHub Release check for Android APK (never blocks startup, never confuses PWA)
+  // Once-per-launch async official GitHub Release check for Android APK (never blocks startup)
   useEffect(() => {
     if (hasCheckedReleaseThisLaunch) return;
     hasCheckedReleaseThisLaunch = true;
@@ -135,13 +140,59 @@ export default function App() {
   const dueCount = getDueCards(store.cards).length;
   const needsInviteUnlock = Boolean(authStatus?.authEnabled && !authStatus.authenticated);
 
-  const handleNavigate = (tab: AppTab, subject?: NursingSubject) => {
-    if (tab === 'cards' && subject) {
-      setCardSubjectHint(subject);
-    } else if (tab === 'cards') {
-      setCardSubjectHint('全部');
+  const handleNavigateTab = (tab: AppTab) => {
+    if (tab === 'knowledge') {
+      setKnowledgeStarredHint(false);
     }
     setActiveTab(tab);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenKnowledgeEntry = (entryId: string) => {
+    store.recordLastStudiedEntry(entryId);
+    setKnowledgeEntryHint(entryId);
+    setKnowledgeQueryHint('');
+    setKnowledgeStarredHint(false);
+    setKnowledgeNavNonce((n) => n + 1);
+    setActiveTab('knowledge');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSearchKnowledge = (query: string) => {
+    setKnowledgeEntryHint(null);
+    setKnowledgeQueryHint(query);
+    setKnowledgeStarredHint(false);
+    setKnowledgeNavNonce((n) => n + 1);
+    setActiveTab('knowledge');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenStarredKnowledge = () => {
+    setKnowledgeEntryHint(null);
+    setKnowledgeQueryHint('');
+    setKnowledgeStarredHint(true);
+    setKnowledgeNavNonce((n) => n + 1);
+    setActiveTab('knowledge');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleStartTimedSession = (minutes: MicroSessionMinutes) => {
+    store.startTimedSession(minutes);
+    setCardSubjectHint('全部');
+    setActiveTab('memory');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleStartDueReview = (subject?: NursingSubject) => {
+    store.clearActiveSession();
+    setCardSubjectHint(subject ?? '全部');
+    setActiveTab('memory');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleNavigatePractice = (subTab: PracticeSubTab) => {
+    setPracticeSubTab(subTab);
+    setActiveTab('practice');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -149,14 +200,14 @@ export default function App() {
     <div className="min-h-screen bg-[#F6F8F9] dark:bg-[#0D1418] text-slate-900 dark:text-slate-100">
       <OfflineIndicator />
 
-      {/* Mobile Sticky Top Bar with Safe-Area Top Fill (prevents status bar overlap & scroll bleed-through) */}
+      {/* Mobile Sticky Top Bar with Safe-Area Top Fill */}
       <header className="lg:hidden sticky top-0 z-30 pt-safe px-safe bg-white/95 dark:bg-[#111A1F]/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800">
         <div className="h-[52px] px-4 flex items-center justify-between gap-2">
           <a
             href="#top"
             onClick={(e) => {
               e.preventDefault();
-              handleNavigate('today');
+              handleNavigateTab('today');
             }}
             className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-50 whitespace-nowrap shrink-0"
           >
@@ -207,7 +258,7 @@ export default function App() {
               href="#top"
               onClick={(e) => {
                 e.preventDefault();
-                handleNavigate('today');
+                handleNavigateTab('today');
               }}
               className="block text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50 px-2 whitespace-nowrap"
             >
@@ -222,7 +273,7 @@ export default function App() {
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => handleNavigate(item.id)}
+                    onClick={() => handleNavigateTab(item.id)}
                     aria-current={active ? 'page' : undefined}
                     className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-xl flex items-center justify-between text-sm font-medium transition-colors whitespace-nowrap ${
                       active
@@ -234,9 +285,14 @@ export default function App() {
                       <Icon className="w-[18px] h-[18px] shrink-0" aria-hidden="true" />
                       <span>{item.label}</span>
                     </span>
-                    {item.id === 'cards' && dueCount > 0 && (
+                    {item.id === 'memory' && dueCount > 0 && (
                       <span className="font-mono-num text-xs text-slate-500 dark:text-slate-400">
                         {dueCount}
+                      </span>
+                    )}
+                    {item.id === 'knowledge' && (
+                      <span className="font-mono-num text-xs text-slate-400 dark:text-slate-500">
+                        {store.knowledgeEntries.length}
                       </span>
                     )}
                   </button>
@@ -296,10 +352,10 @@ export default function App() {
           </div>
         </aside>
 
-        {/* Main Scrollable Content Area (safe bottom clearance above gesture bar + 60px mobile nav) */}
-        <main className="flex-1 min-w-0 w-full px-safe lg:pl-64 pb-mobile-nav-safe lg:pb-12">
+        {/* Main Scrollable Content Area */}
+        <main className="flex-1 min-w-0 w-full px-safe lg:ml-64 pb-mobile-nav-safe lg:pb-12">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-5 lg:py-8">
-            {/* Loud localStorage failure warning banner (never fail silently) */}
+            {/* Loud localStorage failure warning banner */}
             {store.storageError && (
               <div
                 role="alert"
@@ -332,21 +388,53 @@ export default function App() {
             {activeTab === 'today' && (
               <TodayView
                 profile={store.profile}
+                knowledgeEntries={store.knowledgeEntries}
                 cards={store.cards}
                 mistakes={store.mistakes}
                 daily={store.daily}
-                onShiftChange={store.setShiftMode}
+                activeSession={store.activeSession}
                 onExamDateChange={store.setExamDate}
-                onNavigate={handleNavigate}
-                onOpenAudio={() => setShowAudioDrawer(true)}
+                onStartTimedSession={handleStartTimedSession}
+                onResumeActiveSession={() => handleNavigateTab('memory')}
+                onStartDueReview={handleStartDueReview}
+                onOpenKnowledgeEntry={handleOpenKnowledgeEntry}
+                onSearchKnowledge={handleSearchKnowledge}
+                onOpenStarredKnowledge={handleOpenStarredKnowledge}
+                onNavigatePractice={handleNavigatePractice}
+                onNavigateTab={handleNavigateTab}
               />
             )}
 
-            {activeTab === 'cards' && (
+            {activeTab === 'knowledge' && (
+              <KnowledgeDictionaryView
+                key={`${knowledgeNavNonce}-${knowledgeStarredHint ? 'star' : 'all'}`}
+                entries={store.knowledgeEntries}
+                cards={store.cards}
+                initialQuery={knowledgeQueryHint}
+                initialEntryId={knowledgeEntryHint}
+                initialStarredOnly={knowledgeStarredHint}
+                currentCourseSubject={store.profile.currentCourseSubject}
+                currentCourseChapter={store.profile.currentCourseChapter}
+                onUpdateCourseProgress={store.setCurrentCourseProgress}
+                onSelectEntry={store.recordLastStudiedEntry}
+                onToggleStar={store.toggleKnowledgeStar}
+                onUpdateEntry={store.updateKnowledgeEntry}
+                onAddEntry={store.addKnowledgeEntry}
+                onAddCardFromEntry={store.addCardFromKnowledgeEntry}
+                onJumpToMemory={(subject) => handleStartDueReview(subject)}
+                onOpenSettings={() => setShowSettings(true)}
+              />
+            )}
+
+            {activeTab === 'memory' && (
               <FlashcardView
-                key={cardSubjectHint}
+                key={`${cardSubjectHint}-${store.activeSession?.startedAt ?? 'free'}`}
                 cards={store.cards}
                 initialSubject={cardSubjectHint}
+                activeSession={store.activeSession}
+                onPauseSession={() => handleNavigateTab('today')}
+                onEndSession={store.clearActiveSession}
+                onOpenKnowledgeEntry={handleOpenKnowledgeEntry}
                 onReview={store.recordCardReview}
                 onToggleStar={store.toggleCardStar}
                 onUpdateCard={store.updateFlashcard}
@@ -355,23 +443,21 @@ export default function App() {
               />
             )}
 
-            {activeTab === 'mistakes' && (
-              <MistakeLabView
+            {activeTab === 'practice' && (
+              <PracticeHubView
+                initialSubTab={practiceSubTab}
                 mistakes={store.mistakes}
-                onAddMistake={store.addMistake}
-                onConvertToCard={store.convertMistakeToCard}
-                onToggleMastered={store.toggleMistakeMastered}
-                onDeleteMistake={store.deleteMistake}
-                onOpenSettings={() => setShowSettings(true)}
-              />
-            )}
-
-            {activeTab === 'cases' && (
-              <CaseTutorView
                 cases={store.cases}
+                podcasts={store.podcasts}
+                onAddMistake={store.addMistake}
+                onConvertMistakeToCard={store.convertMistakeToCard}
+                onToggleMistakeMastered={store.toggleMistakeMastered}
+                onDeleteMistake={store.deleteMistake}
                 onAddCase={store.addCase}
                 onCaseCompleted={store.recordCaseCompleted}
-                onSaveAsFlashcard={(card) => store.addFlashcards([card])}
+                onSaveCaseFlashcard={(card) => store.addFlashcards([card])}
+                onAddPodcast={store.addPodcast}
+                onMarkPodcastListened={store.recordPodcastListened}
                 onOpenSettings={() => setShowSettings(true)}
               />
             )}
@@ -399,7 +485,7 @@ export default function App() {
         />
       )}
 
-      {/* First-Run / On-Demand Permission Explanation Modal (never invokes system prompts) */}
+      {/* First-Run / On-Demand Permission Explanation Modal */}
       {showPermissionGuide && (
         <PermissionGuideModal
           isFirstRun={isFirstRunGuide}
@@ -443,7 +529,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Mobile Fixed Bottom 4-Tab Bar (safe bottom inset above gesture pill / 3-button nav) */}
+      {/* Mobile Fixed Bottom 4-Tab Bar: 今日 | 知识 | 记忆 | 练习 */}
       <nav
         aria-label="底部功能切换"
         className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#111A1F]/95 backdrop-blur-md border-t border-slate-200/80 dark:border-slate-800 pb-safe px-safe"
@@ -456,7 +542,7 @@ export default function App() {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => handleNavigate(item.id)}
+                onClick={() => handleNavigateTab(item.id)}
                 aria-current={active ? 'page' : undefined}
                 className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
                   active

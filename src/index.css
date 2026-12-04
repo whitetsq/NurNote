@@ -25,44 +25,46 @@
   }
 }
 
-.font-mono-num {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-}
+@layer utilities {
+  .font-mono-num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
 
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
-}
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
 
-.pt-safe {
-  padding-top: var(--safe-top);
-}
+  .pt-safe {
+    padding-top: var(--safe-top);
+  }
 
-.pb-safe {
-  padding-bottom: var(--safe-bottom);
-}
+  .pb-safe {
+    padding-bottom: var(--safe-bottom);
+  }
 
-.px-safe {
-  padding-left: var(--safe-left);
-  padding-right: var(--safe-right);
-}
+  .px-safe {
+    padding-left: var(--safe-left);
+    padding-right: var(--safe-right);
+  }
 
-.pb-mobile-nav-safe {
-  padding-bottom: calc(5.5rem + var(--safe-bottom));
-}
+  .pb-mobile-nav-safe {
+    padding-bottom: calc(5.5rem + var(--safe-bottom));
+  }
 
-.modal-safe-backdrop {
-  padding-top: calc(0.75rem + var(--safe-top));
-  padding-left: var(--safe-left);
-  padding-right: var(--safe-right);
-}
+  .modal-safe-backdrop {
+    padding-top: calc(0.75rem + var(--safe-top));
+    padding-left: var(--safe-left);
+    padding-right: var(--safe-right);
+  }
 
-.sheet-safe-bottom {
-  padding-bottom: calc(1.25rem + var(--safe-bottom));
-}
+  .sheet-safe-bottom {
+    padding-bottom: calc(1.25rem + var(--safe-bottom));
+  }
 
-.text-balance {
-  text-wrap: balance;
+  .text-balance {
+    text-wrap: balance;
+  }
 }
 
 /* Smooth focus ring */

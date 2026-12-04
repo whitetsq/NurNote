@@ -149,7 +149,34 @@ export const GeneratePodcastResponseSchema = z.object({
     .max(20),
 });
 
-// === 6. Study Data Backup / Restore Validation ===
+// === 6. Draft Knowledge Entry from Course Notes (/api/ai/draft-knowledge) ===
+export const DraftKnowledgeEntryRequestSchema = z.object({
+  topicOrNote: z.string().trim().min(2, '请输入想整理的知识点或听课笔记').max(4000),
+  subjectHint: NursingSubjectSchema.optional(),
+  chapterHint: z.string().trim().max(80).optional(),
+});
+
+export const DraftKnowledgeEntryResponseSchema = z.object({
+  title: z.string().trim().min(2).max(80),
+  aliases: z.array(z.string().trim().min(1).max(30)).max(8).default([]),
+  subject: NursingSubjectSchema.catch('基础知识'),
+  chapter: z.string().trim().min(1).max(60),
+  summary: z.string().trim().min(4).max(300),
+  keyPoints: z.array(z.string().trim().min(2).max(240)).min(1).max(5),
+  mnemonic: z.string().trim().min(2).max(240),
+  comparisons: z
+    .array(
+      z.object({
+        versus: z.string().trim().min(2).max(80),
+        distinction: z.string().trim().min(2).max(260),
+      })
+    )
+    .max(4)
+    .default([]),
+  suggestedCloze: z.string().trim().max(320).optional(),
+});
+
+// === 7. Study Data Backup / Restore Validation ===
 const SerializedFsrsSchema = z.object({
   due: z.string(),
   stability: z.number(),
@@ -173,23 +200,44 @@ export const StudyBackupSchema = z.object({
       streakDays: z.number().int().min(0),
       lastActiveDate: z.string(),
       darkMode: z.boolean(),
+      currentCourseSubject: NursingSubjectSchema.optional(),
+      currentCourseChapter: z.string().optional(),
+      lastStudiedEntryId: z.string().optional(),
+      lastStudiedAt: z.string().optional(),
     }),
     cards: z.array(
       z.object({
         id: z.string().min(1),
         subject: NursingSubjectSchema,
         chapter: z.string(),
+        cardKind: z.enum(['concept', 'cloze', 'comparison']).optional(),
+        knowledgeEntryId: z.string().optional(),
         front: z.string(),
         back: z.string(),
+        clozeText: z.string().optional(),
+        comparisonPair: z
+          .object({
+            titleA: z.string(),
+            titleB: z.string(),
+            rows: z.array(
+              z.object({
+                aspect: z.string(),
+                a: z.string(),
+                b: z.string(),
+              })
+            ),
+          })
+          .optional(),
         mnemonic: z.string(),
         linkNote: z.string(),
         starred: z.boolean().optional(),
-        source: z.enum(['seed', 'mistake', 'notes']).optional(),
+        source: z.enum(['seed', 'mistake', 'notes', 'dictionary']).optional(),
         verificationStatus: z.enum(['builtin', 'ai-unverified', 'user-verified']).optional(),
         createdAt: z.string(),
         fsrs: SerializedFsrsSchema,
       })
     ),
+    knowledgeEntries: z.array(z.record(z.string(), z.unknown())).optional(),
     mistakes: z.array(z.record(z.string(), z.unknown())),
     cases: z.array(z.record(z.string(), z.unknown())),
     podcasts: z.array(z.record(z.string(), z.unknown())),

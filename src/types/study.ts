@@ -11,6 +11,10 @@ export type ShiftMode = 'off' | 'day' | 'night';
 
 export type FsrsRatingKey = 'Again' | 'Hard' | 'Good' | 'Easy';
 
+export type CardKind = 'concept' | 'cloze' | 'comparison';
+
+export type MicroSessionMinutes = 1 | 3 | 5;
+
 export interface SerializedFsrsCard {
   due: string;
   stability: number;
@@ -25,19 +29,62 @@ export interface SerializedFsrsCard {
 
 export type ContentVerificationStatus = 'builtin' | 'ai-unverified' | 'user-verified';
 
+export interface KnowledgeComparison {
+  versus: string;
+  distinction: string;
+}
+
+export interface KnowledgeEntry {
+  id: string;
+  title: string;
+  aliases: string[];
+  subject: NursingSubject;
+  chapter: string;
+  summary: string;
+  keyPoints: string[];
+  mnemonic: string;
+  comparisons: KnowledgeComparison[];
+  sourceRefs: string[];
+  verificationStatus: ContentVerificationStatus;
+  relatedEntryIds: string[];
+  starred?: boolean;
+  createdAt: string;
+}
+
+export interface CardComparisonPair {
+  titleA: string;
+  titleB: string;
+  rows: Array<{
+    aspect: string;
+    a: string;
+    b: string;
+  }>;
+}
+
 export interface StudyFlashcard {
   id: string;
   subject: NursingSubject;
   chapter: string;
+  cardKind?: CardKind;
+  knowledgeEntryId?: string;
   front: string;
   back: string;
+  clozeText?: string;
+  comparisonPair?: CardComparisonPair;
   mnemonic: string;
   linkNote: string;
   starred?: boolean;
-  source?: 'seed' | 'mistake' | 'notes';
+  source?: 'seed' | 'mistake' | 'notes' | 'dictionary';
   verificationStatus?: ContentVerificationStatus;
   createdAt: string;
   fsrs: SerializedFsrsCard;
+}
+
+export interface ActiveReviewSession {
+  durationMin: MicroSessionMinutes;
+  cardIds: string[];
+  completedIds: string[];
+  startedAt: string;
 }
 
 export interface FourSubjectLink {
@@ -52,6 +99,7 @@ export interface MistakeRecord {
   title: string;
   subject: NursingSubject;
   chapter: string;
+  knowledgeEntryId?: string;
   questionExtract: string;
   correctAnswer: string;
   trapAnalysis: string;
@@ -129,4 +177,8 @@ export interface StudyProfile {
   streakDays: number;
   lastActiveDate: string;
   darkMode: boolean;
+  currentCourseSubject?: NursingSubject;
+  currentCourseChapter?: string;
+  lastStudiedEntryId?: string;
+  lastStudiedAt?: string;
 }

@@ -68,17 +68,22 @@ export function createStudyFlashcard(
     id: string;
     subject: NursingSubject;
     chapter: string;
+    cardKind?: StudyFlashcard['cardKind'];
+    knowledgeEntryId?: string;
     front: string;
     back: string;
+    clozeText?: string;
+    comparisonPair?: StudyFlashcard['comparisonPair'];
     mnemonic: string;
     linkNote: string;
-    source?: 'seed' | 'mistake' | 'notes';
+    source?: StudyFlashcard['source'];
     verificationStatus?: ContentVerificationStatus;
   },
   now: Date = new Date()
 ): StudyFlashcard {
   return {
     ...input,
+    cardKind: input.cardKind ?? (input.clozeText ? 'cloze' : input.comparisonPair ? 'comparison' : 'concept'),
     verificationStatus:
       input.verificationStatus ?? (input.source === 'seed' ? 'builtin' : 'ai-unverified'),
     starred: false,

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { SEED_KNOWLEDGE_ENTRIES } from '../data/knowledgeDictionarySeed';
 import {
   createSeedFlashcards,
   SEED_CASES,
@@ -7,10 +8,14 @@ import {
 } from '../data/nursingSeed';
 import { StudyBackupSchema } from '../schemas/aiSchemas';
 import type {
+  ActiveReviewSession,
+  CardKind,
   ClinicalCase,
   ContentVerificationStatus,
   DailyProgress,
   FsrsRatingKey,
+  KnowledgeEntry,
+  MicroSessionMinutes,
   MistakeRecord,
   NursingSubject,
   PodcastEpisode,
@@ -19,19 +24,26 @@ import type {
   StudyProfile,
 } from '../types/study';
 import { createStudyFlashcard, reviewFlashcard } from '../utils/fsrsEngine';
+import {
+  buildTimedReviewQueue,
+  createCardDraftFromEntry,
+  findDuplicateCardForEntry,
+} from '../utils/knowledgeSearch';
 import { getTodayDateKey, updateStreakOnActivity } from '../utils/studyStats';
 
 const STORAGE_KEY = 'hushi_banxue_state_v1';
-const CURRENT_SEED_VERSION = 2;
+const CURRENT_SEED_VERSION = 3;
 
 export interface PersistedState {
   seededVersion?: number;
   profile: StudyProfile;
+  knowledgeEntries: KnowledgeEntry[];
   cards: StudyFlashcard[];
   mistakes: MistakeRecord[];
   cases: ClinicalCase[];
   podcasts: PodcastEpisode[];
   daily: DailyProgress;
+  activeSession?: ActiveReviewSession | null;
 }
 
 export type BackupImportResult =
@@ -56,7 +68,11 @@ function createDefaultState(): PersistedState {
       streakDays: 0,
       lastActiveDate: '',
       darkMode: false,
+      currentCourseSubject: '基础知识',
+      currentCourseChapter: '循环系统 · 心力衰竭与用药',
+      lastStudiedEntryId: 'ke-digitalis',
     },
+    knowledgeEntries: SEED_KNOWLEDGE_ENTRIES.map((entry) => ({ ...entry })),
     cards: createSeedFlashcards(),
     mistakes: SEED_MISTAKES.map((m) => ({
       ...m,
@@ -77,6 +93,7 @@ function createDefaultState(): PersistedState {
       mistakesAnalyzed: 0,
       podcastsListened: 0,
     },
+    activeSession: null,
   };
 }
 
@@ -100,14 +117,28 @@ function loadInitialState(): PersistedState {
             podcastsListened: 0,
           };
 
+    const seedCardMap = new Map(defaults.cards.map((c) => [c.id, c]));
+
     // Respect user deletions when seededVersion is already up to date;
-    // only merge brand-new seed cards on first upgrade from legacy storage.
+    // when upgrading from v1/v2 -> v3, enrich existing seed cards with cardKind, knowledgeEntryId, clozeText, comparisonPair
+    // without touching user FSRS review history or edits.
     let mergedCards: StudyFlashcard[];
     if (Array.isArray(parsed.cards)) {
       if ((parsed.seededVersion ?? 1) < CURRENT_SEED_VERSION && parsed.cards.length > 0) {
-        const existingIds = new Set(parsed.cards.map((c) => c.id));
+        const enriched = parsed.cards.map((existing) => {
+          const seedRef = seedCardMap.get(existing.id);
+          if (!seedRef) return existing;
+          return {
+            ...existing,
+            cardKind: existing.cardKind ?? seedRef.cardKind,
+            knowledgeEntryId: existing.knowledgeEntryId ?? seedRef.knowledgeEntryId,
+            clozeText: existing.clozeText ?? seedRef.clozeText,
+            comparisonPair: existing.comparisonPair ?? seedRef.comparisonPair,
+          };
+        });
+        const existingIds = new Set(enriched.map((c) => c.id));
         const newSeeds = defaults.cards.filter((c) => !existingIds.has(c.id));
-        mergedCards = [...parsed.cards, ...newSeeds];
+        mergedCards = [...enriched, ...newSeeds];
       } else {
         mergedCards = parsed.cards;
       }
@@ -115,14 +146,30 @@ function loadInitialState(): PersistedState {
       mergedCards = defaults.cards;
     }
 
+    // Merge starter knowledge dictionary entries on upgrade without overwriting user entries/stars
+    let mergedKnowledge: KnowledgeEntry[];
+    if (Array.isArray(parsed.knowledgeEntries) && parsed.knowledgeEntries.length > 0) {
+      if ((parsed.seededVersion ?? 1) < CURRENT_SEED_VERSION) {
+        const existingEntryIds = new Set(parsed.knowledgeEntries.map((e) => e.id));
+        const missingSeeds = defaults.knowledgeEntries.filter((e) => !existingEntryIds.has(e.id));
+        mergedKnowledge = [...parsed.knowledgeEntries, ...missingSeeds];
+      } else {
+        mergedKnowledge = parsed.knowledgeEntries;
+      }
+    } else {
+      mergedKnowledge = defaults.knowledgeEntries;
+    }
+
     return {
       seededVersion: CURRENT_SEED_VERSION,
       profile: { ...defaults.profile, ...(parsed.profile ?? {}) },
+      knowledgeEntries: mergedKnowledge,
       cards: mergedCards,
       mistakes: Array.isArray(parsed.mistakes) ? parsed.mistakes : defaults.mistakes,
       cases: Array.isArray(parsed.cases) ? parsed.cases : defaults.cases,
       podcasts: Array.isArray(parsed.podcasts) ? parsed.podcasts : defaults.podcasts,
       daily,
+      activeSession: parsed.activeSession ?? null,
     };
   } catch {
     return createDefaultState();
@@ -180,6 +227,159 @@ export function useStudyStore() {
     }));
   }, []);
 
+  const setCurrentCourseProgress = useCallback((subject: NursingSubject, chapter: string) => {
+    setState((prev) => ({
+      ...prev,
+      profile: {
+        ...prev.profile,
+        currentCourseSubject: subject,
+        currentCourseChapter: chapter.trim() || prev.profile.currentCourseChapter,
+        lastStudiedAt: new Date().toISOString(),
+      },
+    }));
+  }, []);
+
+  const recordLastStudiedEntry = useCallback((entryId: string) => {
+    setState((prev) => ({
+      ...prev,
+      profile: {
+        ...prev.profile,
+        lastStudiedEntryId: entryId,
+        lastStudiedAt: new Date().toISOString(),
+      },
+    }));
+  }, []);
+
+  // === Knowledge Dictionary Actions ===
+  const toggleKnowledgeStar = useCallback((entryId: string) => {
+    setState((prev) => ({
+      ...prev,
+      knowledgeEntries: prev.knowledgeEntries.map((entry) =>
+        entry.id === entryId ? { ...entry, starred: !entry.starred } : entry
+      ),
+    }));
+  }, []);
+
+  const updateKnowledgeEntry = useCallback(
+    (
+      entryId: string,
+      patch: Partial<
+        Pick<
+          KnowledgeEntry,
+          'title' | 'summary' | 'keyPoints' | 'mnemonic' | 'chapter' | 'subject' | 'aliases'
+        >
+      >
+    ) => {
+      setState((prev) => ({
+        ...prev,
+        knowledgeEntries: prev.knowledgeEntries.map((entry) =>
+          entry.id === entryId
+            ? {
+                ...entry,
+                ...patch,
+                verificationStatus: 'user-verified',
+              }
+            : entry
+        ),
+      }));
+    },
+    []
+  );
+
+  const addKnowledgeEntry = useCallback(
+    (
+      draft: Omit<KnowledgeEntry, 'id' | 'createdAt' | 'relatedEntryIds'> & {
+        relatedEntryIds?: string[];
+      }
+    ): KnowledgeEntry => {
+      const created: KnowledgeEntry = {
+        ...draft,
+        id: `ke-user-${Date.now()}`,
+        relatedEntryIds: draft.relatedEntryIds ?? [],
+        createdAt: new Date().toISOString(),
+      };
+      setState((prev) => ({
+        ...prev,
+        knowledgeEntries: [created, ...prev.knowledgeEntries],
+        profile: {
+          ...prev.profile,
+          lastStudiedEntryId: created.id,
+          lastStudiedAt: created.createdAt,
+        },
+      }));
+      return created;
+    },
+    []
+  );
+
+  const addCardFromKnowledgeEntry = useCallback(
+    (
+      entry: KnowledgeEntry,
+      cardKind: CardKind = 'concept'
+    ): { added: boolean; duplicateCardId?: string; createdCard?: StudyFlashcard } => {
+      const existing = findDuplicateCardForEntry(state.cards, entry.id, cardKind);
+      if (existing) {
+        return { added: false, duplicateCardId: existing.id };
+      }
+
+      const now = new Date();
+      const draft = createCardDraftFromEntry(entry, cardKind);
+      const created = createStudyFlashcard(
+        {
+          ...draft,
+          id: `fc-ke-${now.getTime()}`,
+          source: 'dictionary',
+          verificationStatus:
+            entry.verificationStatus === 'builtin' ? 'builtin' : 'user-verified',
+        },
+        now
+      );
+
+      setState((prev) => {
+        // Double-check against latest state inside updater
+        if (findDuplicateCardForEntry(prev.cards, entry.id, cardKind)) {
+          return prev;
+        }
+        return {
+          ...prev,
+          cards: [created, ...prev.cards],
+        };
+      });
+
+      return { added: true, createdCard: created };
+    },
+    [state.cards]
+  );
+
+  // === Timed Micro-Session Actions ===
+  const startTimedSession = useCallback(
+    (durationMin: MicroSessionMinutes): ActiveReviewSession | null => {
+      const now = new Date();
+      const queue = buildTimedReviewQueue(state.cards, durationMin, now);
+      if (queue.length === 0) return null;
+      const session: ActiveReviewSession = {
+        durationMin,
+        cardIds: queue.map((c) => c.id),
+        completedIds: [],
+        startedAt: now.toISOString(),
+      };
+      setState((prev) => ({
+        ...prev,
+        activeSession: session,
+      }));
+      return session;
+    },
+    [state.cards]
+  );
+
+  const clearActiveSession = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      activeSession: null,
+    }));
+  }, []);
+
+  // === Flashcard FSRS Actions ===
   const recordCardReview = useCallback((cardId: string, rating: FsrsRatingKey) => {
     const now = new Date();
     const todayKey = getTodayDateKey(now);
@@ -192,9 +392,28 @@ export function useStudyStore() {
         prev.profile.lastActiveDate,
         todayKey
       );
+
+      let nextSession = prev.activeSession ?? null;
+      if (nextSession && nextSession.cardIds.includes(cardId)) {
+        const completedSet = new Set(nextSession.completedIds);
+        // Only mark complete in this micro-session if not rated 'Again' (re-test forgotten cards)
+        if (rating !== 'Again') {
+          completedSet.add(cardId);
+        }
+        const nextCompleted = Array.from(completedSet);
+        nextSession =
+          nextCompleted.length >= nextSession.cardIds.length
+            ? null
+            : {
+                ...nextSession,
+                completedIds: nextCompleted,
+              };
+      }
+
       return {
         ...prev,
         cards: updatedCards,
+        activeSession: nextSession,
         profile: { ...prev.profile, ...streakUpdate },
         daily: {
           ...prev.daily,
@@ -247,11 +466,15 @@ export function useStudyStore() {
       newCards: Array<{
         subject: NursingSubject;
         chapter: string;
+        cardKind?: CardKind;
+        knowledgeEntryId?: string;
         front: string;
         back: string;
+        clozeText?: string;
+        comparisonPair?: StudyFlashcard['comparisonPair'];
         mnemonic: string;
         linkNote: string;
-        source?: 'mistake' | 'notes';
+        source?: StudyFlashcard['source'];
         verificationStatus?: ContentVerificationStatus;
       }>
     ) => {
@@ -319,6 +542,8 @@ export function useStudyStore() {
           id: `fc-mk-${now.getTime()}`,
           subject: target.subject,
           chapter: target.chapter,
+          cardKind: 'concept',
+          knowledgeEntryId: target.knowledgeEntryId,
           front: target.flashcardFront || target.title,
           back: target.flashcardBack || target.correctAnswer,
           mnemonic: target.mnemonic,
@@ -441,10 +666,11 @@ export function useStudyStore() {
 
   const exportBackupJson = useCallback((): string => {
     const payload = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       exportedAt: new Date().toISOString(),
       data: {
         profile: state.profile,
+        knowledgeEntries: state.knowledgeEntries,
         cards: state.cards,
         mistakes: state.mistakes,
         cases: state.cases,
@@ -472,14 +698,20 @@ export function useStudyStore() {
     }
 
     const { data } = validated.data;
+    const defaults = createDefaultState();
     setState({
       seededVersion: CURRENT_SEED_VERSION,
-      profile: data.profile,
+      profile: { ...defaults.profile, ...data.profile },
+      knowledgeEntries:
+        Array.isArray(data.knowledgeEntries) && data.knowledgeEntries.length > 0
+          ? (data.knowledgeEntries as unknown as KnowledgeEntry[])
+          : defaults.knowledgeEntries,
       cards: data.cards as StudyFlashcard[],
       mistakes: data.mistakes as unknown as MistakeRecord[],
       cases: data.cases as unknown as ClinicalCase[],
       podcasts: data.podcasts as unknown as PodcastEpisode[],
       daily: data.daily,
+      activeSession: null,
     });
 
     return {
@@ -496,6 +728,14 @@ export function useStudyStore() {
     setShiftMode,
     setExamDate,
     toggleDarkMode,
+    setCurrentCourseProgress,
+    recordLastStudiedEntry,
+    toggleKnowledgeStar,
+    updateKnowledgeEntry,
+    addKnowledgeEntry,
+    addCardFromKnowledgeEntry,
+    startTimedSession,
+    clearActiveSession,
     recordCardReview,
     toggleCardStar,
     verifyFlashcard,

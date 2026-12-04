@@ -1,20 +1,26 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  ArrowUpRight,
   Bookmark,
   Check,
   CheckCircle2,
+  Clock,
   Eye,
   FileText,
   Loader2,
+  Pause,
   Pencil,
   Plus,
   RotateCcw,
+  Search,
   Upload,
   Volume2,
   X,
 } from 'lucide-react';
 import {
   NURSING_SUBJECTS,
+  type ActiveReviewSession,
+  type CardKind,
   type ContentVerificationStatus,
   type FsrsRatingKey,
   type NursingSubject,
@@ -22,6 +28,11 @@ import {
 } from '../types/study';
 import { apiFetch } from '../utils/apiClient';
 import { getDueCards, getSchedulingPreview } from '../utils/fsrsEngine';
+import {
+  CARD_KIND_LABELS,
+  filterFlashcardsByQuery,
+  parseClozeSegments,
+} from '../utils/knowledgeSearch';
 
 interface DraftGeneratedCard {
   subject: NursingSubject;
@@ -36,6 +47,10 @@ interface DraftGeneratedCard {
 interface FlashcardViewProps {
   cards: StudyFlashcard[];
   initialSubject?: NursingSubject | '全部';
+  activeSession?: ActiveReviewSession | null;
+  onPauseSession?: () => void;
+  onEndSession?: () => void;
+  onOpenKnowledgeEntry?: (entryId: string) => void;
   onReview: (cardId: string, rating: FsrsRatingKey) => void;
   onToggleStar: (cardId: string) => void;
   onUpdateCard: (
@@ -97,6 +112,10 @@ function getProvenanceLabel(card: StudyFlashcard): { text: string; warn: boolean
 export const FlashcardView: React.FC<FlashcardViewProps> = ({
   cards,
   initialSubject = '全部',
+  activeSession = null,
+  onPauseSession,
+  onEndSession,
+  onOpenKnowledgeEntry,
   onReview,
   onToggleStar,
   onUpdateCard,
@@ -104,8 +123,11 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
   onOpenSettings,
 }) => {
   const [subjectFilter, setSubjectFilter] = useState<NursingSubject | '全部'>(initialSubject);
+  const [cardKindFilter, setCardKindFilter] = useState<CardKind | '全部'>('全部');
   const [deckMode, setDeckMode] = useState<'due' | 'all' | 'starred'>('due');
+  const [searchQuery, setSearchQuery] = useState('');
   const [revealed, setRevealed] = useState(false);
+  const [revealedBlanks, setRevealedBlanks] = useState<Record<number, boolean>>({});
   const [browseIndex, setBrowseIndex] = useState(0);
 
   // Inline card correction / edit state
@@ -131,33 +153,68 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
 
   const now = new Date();
 
+  const inMicroSession = Boolean(activeSession && activeSession.cardIds.length > 0);
+
   const activeQueue = useMemo(() => {
-    if (deckMode === 'due') {
-      return getDueCards(cards, now, subjectFilter);
+    if (inMicroSession && activeSession) {
+      const completed = new Set(activeSession.completedIds);
+      const cardMap = new Map(cards.map((c) => [c.id, c]));
+      return activeSession.cardIds
+        .filter((id) => !completed.has(id))
+        .map((id) => cardMap.get(id))
+        .filter((c): c is StudyFlashcard => Boolean(c));
     }
-    return cards.filter((c) => {
-      if (subjectFilter !== '全部' && c.subject !== subjectFilter) return false;
-      if (deckMode === 'starred' && !c.starred) return false;
-      return true;
-    });
-  }, [cards, deckMode, subjectFilter, now]);
+
+    let list: StudyFlashcard[];
+    if (deckMode === 'due') {
+      list = getDueCards(cards, now, subjectFilter);
+    } else {
+      list = cards.filter((c) => {
+        if (subjectFilter !== '全部' && c.subject !== subjectFilter) return false;
+        if (deckMode === 'starred' && !c.starred) return false;
+        return true;
+      });
+    }
+
+    if (cardKindFilter !== '全部') {
+      list = list.filter((c) => (c.cardKind ?? 'concept') === cardKindFilter);
+    }
+
+    if (searchQuery.trim()) {
+      list = filterFlashcardsByQuery(list, searchQuery);
+    }
+
+    return list;
+  }, [activeSession, inMicroSession, cards, deckMode, subjectFilter, cardKindFilter, searchQuery, now]);
 
   const currentCard =
-    deckMode === 'due'
+    inMicroSession || deckMode === 'due'
       ? activeQueue[0]
       : activeQueue[browseIndex % Math.max(1, activeQueue.length)];
+
+  const currentKind: CardKind = currentCard?.cardKind ?? 'concept';
+
+  const clozeSegments = useMemo(() => {
+    if (!currentCard?.clozeText) return [];
+    return parseClozeSegments(currentCard.clozeText);
+  }, [currentCard?.clozeText]);
 
   const schedulePreview = useMemo(() => {
     if (!currentCard) return null;
     return getSchedulingPreview(currentCard, now);
   }, [currentCard, now]);
 
+  const resetCardViewState = () => {
+    setRevealed(false);
+    setRevealedBlanks({});
+    setEditingCardId(null);
+  };
+
   const handleRate = (rating: FsrsRatingKey) => {
     if (!currentCard) return;
     onReview(currentCard.id, rating);
-    setRevealed(false);
-    setEditingCardId(null);
-    if (deckMode !== 'due') {
+    resetCardViewState();
+    if (!inMicroSession && deckMode !== 'due') {
       setBrowseIndex((idx) => idx + 1);
     }
   };
@@ -284,32 +341,80 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
         verificationStatus: 'user-verified' as const,
       }))
     );
-    setImportSuccess(`已核对并加入 ${selected.length} 张新闪卡到今日复习队列。`);
+    setImportSuccess(`已核对并加入 ${selected.length} 张新记忆卡到今日复习队列。`);
     setDraftCards([]);
     setNotesInput('');
     setUploadedFile(null);
     if (handoutInputRef.current) handoutInputRef.current.value = '';
     setDeckMode('due');
     setSubjectFilter('全部');
-    setRevealed(false);
+    resetCardViewState();
   };
 
   const provenance = currentCard ? getProvenanceLabel(currentCard) : null;
 
   return (
     <div className="space-y-5">
+      {/* Active Timed Micro-Session Banner */}
+      {inMicroSession && activeSession && (
+        <div
+          role="region"
+          aria-label="碎片定时复习进度"
+          className="rounded-2xl bg-[#EEF5F4] dark:bg-[#132629] border border-[#CBE0DD] dark:border-[#1E3B40] px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2.5 text-sm">
+            <Clock className="w-4 h-4 text-[#0E746D] dark:text-[#5EEAD4] shrink-0" aria-hidden="true" />
+            <span className="font-semibold text-slate-900 dark:text-slate-100">
+              {activeSession.durationMin} 分钟碎片复习
+            </span>
+            <span className="text-slate-400">·</span>
+            <span className="font-mono-num text-xs font-medium text-[#0E746D] dark:text-[#5EEAD4]">
+              进度 {activeSession.completedIds.length}/{activeSession.cardIds.length}
+            </span>
+            <span className="hidden sm:inline text-xs text-slate-500 dark:text-slate-400">
+              · 可随时暂停，进度自动保留
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {onPauseSession && (
+              <button
+                type="button"
+                onClick={onPauseSession}
+                className="min-h-[38px] px-3 rounded-xl bg-white dark:bg-[#131C21] border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap"
+              >
+                <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>暂停回首页</span>
+              </button>
+            )}
+            {onEndSession && (
+              <button
+                type="button"
+                onClick={() => {
+                  onEndSession();
+                  resetCardViewState();
+                }}
+                className="min-h-[38px] px-3 rounded-xl text-xs font-medium text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 whitespace-nowrap"
+              >
+                切回自由刷卡
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Header & Controls */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-slate-900 dark:text-slate-50">
-            FSRS 抗遗忘口诀闪卡
+            抗遗忘记忆卡
           </h1>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
             当前队列{' '}
             <span className="font-mono-num font-semibold text-slate-800 dark:text-slate-200">
               {activeQueue.length}
             </span>{' '}
-            张 · 根据记忆曲线自动安排下次出现时间
+            张 · 概念卡 / 填空卡 / 对比卡 · FSRS 自动安排下次出现时间
           </p>
         </div>
 
@@ -324,88 +429,149 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
           className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0E746D] text-white text-sm font-medium hover:bg-[#0B5E58] transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
         >
           <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
-          <span>导入笔记 AI 制卡</span>
+          <span>导入笔记制卡</span>
         </button>
       </div>
 
-      {/* Filters Row */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 min-w-0 max-w-full">
-        <div
-          role="group"
-          aria-label="按科目筛选闪卡"
-          className="flex items-center gap-1.5 overflow-x-auto max-w-full pb-1 md:pb-0"
-        >
-          {(['全部', ...NURSING_SUBJECTS] as const).map((subj) => {
-            const active = subjectFilter === subj;
-            return (
-              <button
-                key={subj}
-                type="button"
-                onClick={() => {
-                  setSubjectFilter(subj);
+      {/* Filters Row (hidden during focused timed micro-session so user stays in flow) */}
+      {!inMicroSession && (
+        <div className="space-y-2.5">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+            <div className="relative flex-1 max-w-md">
+              <label htmlFor="memory-search-input" className="sr-only">
+                搜索记忆卡
+              </label>
+              <Search
+                className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                id="memory-search-input"
+                type="search"
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
                   setBrowseIndex(0);
-                  setRevealed(false);
-                  setEditingCardId(null);
+                  resetCardViewState();
                 }}
-                className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  active
-                    ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
-                    : 'bg-white dark:bg-[#131C21] border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100'
-                }`}
-              >
-                {subj}
-              </button>
-            );
-          })}
-        </div>
+                placeholder="搜卡片题干、数值或口诀…"
+                className="w-full min-h-[40px] pl-9 pr-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131C21] text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="清空卡片搜索"
+                  className="min-h-[34px] min-w-[34px] flex items-center justify-center absolute right-1 top-1/2 -translate-y-1/2 text-slate-400"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
 
-        <div
-          role="group"
-          aria-label="卡片范围筛选"
-          className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80 self-start"
-        >
-          {[
-            { id: 'due', label: '今日到期' },
-            { id: 'all', label: '全部卡片' },
-            { id: 'starred', label: '收藏口诀' },
-          ].map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => {
-                setDeckMode(item.id as 'due' | 'all' | 'starred');
-                setBrowseIndex(0);
-                setRevealed(false);
-                setEditingCardId(null);
-              }}
-              className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-                deckMode === item.id
-                  ? 'bg-white dark:bg-[#131C21] text-[#0E746D] dark:text-[#5EEAD4] shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                role="group"
+                aria-label="按卡片形态筛选"
+                className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80"
+              >
+                {(['全部', 'concept', 'cloze', 'comparison'] as const).map((kind) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    onClick={() => {
+                      setCardKindFilter(kind);
+                      setBrowseIndex(0);
+                      resetCardViewState();
+                    }}
+                    className={`min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                      cardKindFilter === kind
+                        ? 'bg-white dark:bg-[#131C21] text-[#0E746D] dark:text-[#5EEAD4] shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    {kind === '全部' ? '全形态' : CARD_KIND_LABELS[kind]}
+                  </button>
+                ))}
+              </div>
+
+              <div
+                role="group"
+                aria-label="卡片范围筛选"
+                className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80"
+              >
+                {[
+                  { id: 'due', label: '今日到期' },
+                  { id: 'all', label: '全部卡片' },
+                  { id: 'starred', label: '收藏' },
+                ].map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setDeckMode(item.id as 'due' | 'all' | 'starred');
+                      setBrowseIndex(0);
+                      resetCardViewState();
+                    }}
+                    className={`min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                      deckMode === item.id
+                        ? 'bg-white dark:bg-[#131C21] text-[#0E746D] dark:text-[#5EEAD4] shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div
+            role="group"
+            aria-label="按科目筛选闪卡"
+            className="flex items-center gap-1.5 overflow-x-auto max-w-full pb-1 md:pb-0"
+          >
+            {(['全部', ...NURSING_SUBJECTS] as const).map((subj) => {
+              const active = subjectFilter === subj;
+              return (
+                <button
+                  key={subj}
+                  type="button"
+                  onClick={() => {
+                    setSubjectFilter(subj);
+                    setBrowseIndex(0);
+                    resetCardViewState();
+                  }}
+                  className={`min-h-[38px] px-3 py-1 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    active
+                      ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+                      : 'bg-white dark:bg-[#131C21] border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100'
+                  }`}
+                >
+                  {subj}
+                </button>
+              );
+            })}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Study Card Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <div className="lg:col-span-8">
           {currentCard ? (
-            <div className="rounded-3xl bg-white dark:bg-[#131C21] border border-slate-200/80 dark:border-slate-800 p-6 sm:p-8 flex flex-col justify-between min-h-[360px]">
-              {/* Card Metadata Top Line (zero-pill unboxed typography) */}
+            <div className="rounded-3xl bg-white dark:bg-[#131C21] border border-slate-200/80 dark:border-slate-800 p-6 sm:p-8 flex flex-col justify-between min-h-[380px]">
+              {/* Card Metadata Top Line (clean unboxed typography, zero-pill) */}
               <div>
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 min-w-0 truncate">
-                    <span className="font-medium text-[#0E746D] dark:text-[#5EEAD4]">
-                      {currentCard.subject}
+                    <span className="font-semibold text-[#0E746D] dark:text-[#5EEAD4]">
+                      {CARD_KIND_LABELS[currentKind]}
                     </span>
                     <span aria-hidden="true">·</span>
-                    <span className="truncate">{currentCard.chapter}</span>
+                    <span>{currentCard.subject}</span>
                     <span aria-hidden="true">·</span>
-                    <span className="tabular-nums">已复习 {currentCard.fsrs.reps} 次</span>
+                    <span className="truncate">{currentCard.chapter}</span>
                     {provenance && (
                       <>
                         <span aria-hidden="true">·</span>
@@ -424,7 +590,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onToggleStar(currentCard.id)}
-                    aria-label={currentCard.starred ? '取消收藏该口诀卡' : '收藏该口诀卡'}
+                    aria-label={currentCard.starred ? '取消收藏该记忆卡' : '收藏该记忆卡'}
                     className={`min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl transition-colors ${
                       currentCard.starred
                         ? 'text-amber-600 dark:text-amber-400'
@@ -438,10 +604,63 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                   </button>
                 </div>
 
-                {/* Front Question */}
+                {/* Front Prompt */}
                 <h2 className="mt-4 text-lg sm:text-xl font-semibold text-slate-900 dark:text-slate-50 leading-relaxed">
                   {currentCard.front}
                 </h2>
+
+                {/* Card-Kind Specific Interactive Front Surface */}
+                {currentKind === 'cloze' && clozeSegments.length > 0 && (
+                  <div className="mt-5 rounded-2xl bg-[#F6F9F9] dark:bg-[#0E171B] p-4 sm:p-5 text-[15px] leading-loose text-slate-800 dark:text-slate-200">
+                    {clozeSegments.map((seg, i) => {
+                      if (seg.type === 'text') {
+                        return <span key={i}>{seg.value}</span>;
+                      }
+                      const idx = seg.blankIndex ?? i;
+                      const isShown = revealed || Boolean(revealedBlanks[idx]);
+                      return (
+                        <button
+                          key={i}
+                          type="button"
+                          onClick={() =>
+                            setRevealedBlanks((prev) => ({ ...prev, [idx]: !prev[idx] }))
+                          }
+                          aria-label={isShown ? `隐藏填空 ${seg.value}` : `点击核对第 ${idx + 1} 个填空`}
+                          className={`mx-1 px-2.5 py-0.5 rounded-lg font-semibold align-baseline transition-colors inline-flex items-center ${
+                            isShown
+                              ? 'bg-[#DFF0EE] dark:bg-[#173332] text-[#0B5E58] dark:text-[#5EEAD4]'
+                              : 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 hover:bg-[#E7F2F0] dark:hover:bg-[#162B2D]'
+                          }`}
+                        >
+                          {isShown ? seg.value : '点此回忆'}
+                        </button>
+                      );
+                    })}
+                    {!revealed && (
+                      <p className="mt-3 text-[11px] text-slate-400 dark:text-slate-500">
+                        可逐个点击灰色填空核对数值，或直接点击下方按钮查看完整解析与口诀
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {currentKind === 'comparison' && currentCard.comparisonPair && !revealed && (
+                  <div className="mt-5 rounded-2xl bg-[#F6F9F9] dark:bg-[#0E171B] p-4 sm:p-5 space-y-2.5">
+                    <div className="grid grid-cols-2 gap-3 text-center">
+                      <div className="rounded-xl bg-white dark:bg-[#131C21] border border-slate-200/80 dark:border-slate-800 px-3 py-2.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        {currentCard.comparisonPair.titleA}
+                      </div>
+                      <div className="rounded-xl bg-white dark:bg-[#131C21] border border-slate-200/80 dark:border-slate-800 px-3 py-2.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        {currentCard.comparisonPair.titleB}
+                      </div>
+                    </div>
+                    <p className="text-xs text-center text-slate-500 dark:text-slate-400">
+                      先在脑中依次回忆两者的「
+                      {currentCard.comparisonPair.rows.map((r) => r.aspect).join(' / ')}
+                      」区别，再展开核对
+                    </p>
+                  </div>
+                )}
 
                 {/* Back Reveal Area */}
                 {revealed ? (
@@ -498,6 +717,40 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                       </div>
                     ) : (
                       <>
+                        {/* Structured Comparison Table on Comparison Cards */}
+                        {currentKind === 'comparison' && currentCard.comparisonPair && (
+                          <div className="overflow-x-auto rounded-2xl border border-slate-200/80 dark:border-slate-800">
+                            <table className="w-full text-left text-xs sm:text-sm border-collapse">
+                              <thead>
+                                <tr className="bg-[#F6F9F9] dark:bg-[#0E171B] text-slate-700 dark:text-slate-200">
+                                  <th className="py-2.5 px-3 font-semibold w-[22%]">对比项</th>
+                                  <th className="py-2.5 px-3 font-semibold w-[39%]">
+                                    {currentCard.comparisonPair.titleA}
+                                  </th>
+                                  <th className="py-2.5 px-3 font-semibold w-[39%]">
+                                    {currentCard.comparisonPair.titleB}
+                                  </th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                                {currentCard.comparisonPair.rows.map((row, idx) => (
+                                  <tr key={idx}>
+                                    <td className="py-2.5 px-3 font-medium text-slate-500 dark:text-slate-400 align-top">
+                                      {row.aspect}
+                                    </td>
+                                    <td className="py-2.5 px-3 text-slate-800 dark:text-slate-200 align-top leading-relaxed">
+                                      {row.a}
+                                    </td>
+                                    <td className="py-2.5 px-3 text-slate-800 dark:text-slate-200 align-top leading-relaxed">
+                                      {row.b}
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+
                         <div className="flex items-start justify-between gap-2">
                           <div>
                             <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
@@ -538,24 +791,38 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                           </button>
                         </div>
 
-                        {/* 4-subject cross link */}
-                        <div>
-                          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                            四科串联提示
-                          </p>
-                          <p className="mt-1 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                            {currentCard.linkNote}
-                          </p>
+                        {/* Cross link + Jump back to authoritative Dictionary Entry */}
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                              延伸提示
+                            </p>
+                            <p className="mt-0.5 text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                              {currentCard.linkNote}
+                            </p>
+                          </div>
+                          {currentCard.knowledgeEntryId && onOpenKnowledgeEntry && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenKnowledgeEntry(currentCard.knowledgeEntryId!)}
+                              className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[#CBE0DD] dark:border-[#1E3B40] text-xs font-semibold text-[#0E746D] dark:text-[#5EEAD4] hover:bg-[#EEF5F4] dark:hover:bg-[#132629] inline-flex items-center justify-center gap-1 whitespace-nowrap shrink-0"
+                            >
+                              <span>查看完整词条</span>
+                              <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          )}
                         </div>
                       </>
                     )}
                   </div>
                 ) : (
-                  <div className="mt-10 text-center">
-                    <p className="text-xs text-slate-400 dark:text-slate-500">
-                      先在脑中主动回忆关键数值与口诀，再翻面核对
-                    </p>
-                  </div>
+                  currentKind === 'concept' && (
+                    <div className="mt-10 text-center">
+                      <p className="text-xs text-slate-400 dark:text-slate-500">
+                        先在脑中主动回忆关键数值与口诀，再翻面核对
+                      </p>
+                    </div>
+                  )
                 )}
               </div>
 
@@ -595,23 +862,25 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                 <CheckCircle2 className="w-6 h-6" />
               </div>
               <h2 className="mt-4 text-lg font-semibold text-slate-900 dark:text-slate-100">
-                {deckMode === 'due' ? '当前筛选下的到期卡片已全部刷完' : '暂无符合条件的卡片'}
+                {deckMode === 'due' ? '当前筛选下的到期卡片已全部复习完' : '暂无符合条件的卡片'}
               </h2>
               <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
-                FSRS 算法已为你排好下次抗遗忘复习时间，也可以切到「全部卡片」自由巩固或导入新笔记制卡。
+                FSRS 算法已为你排好下次抗遗忘复习时间，也可以切到「全部卡片」自由巩固或去词典收录新卡片。
               </p>
               <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
                 <button
                   type="button"
                   onClick={() => {
                     setDeckMode('all');
+                    setCardKindFilter('全部');
+                    setSearchQuery('');
                     setBrowseIndex(0);
-                    setRevealed(false);
+                    resetCardViewState();
                   }}
                   className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0E746D] text-white text-sm font-medium hover:bg-[#0B5E58] transition-colors inline-flex items-center gap-1.5"
                 >
                   <RotateCcw className="w-4 h-4" aria-hidden="true" />
-                  <span>浏览全部闪卡</span>
+                  <span>浏览全部记忆卡</span>
                 </button>
                 <button
                   type="button"
@@ -629,41 +898,49 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
         <aside className="lg:col-span-4 rounded-2xl bg-white dark:bg-[#131C21] border border-slate-200/80 dark:border-slate-800 p-5">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              本队列高频卡片一览
+              {inMicroSession ? '本次碎片队列' : '本队列记忆卡一览'}
             </h3>
             <span className="font-mono-num text-xs text-slate-500 dark:text-slate-400">
               {activeQueue.length} 张
             </span>
           </div>
-          <div className="mt-3 divide-y divide-slate-100 dark:divide-slate-800/80 max-h-[360px] overflow-y-auto">
-            {activeQueue.slice(0, 10).map((card, idx) => {
+          <div className="mt-3 divide-y divide-slate-100 dark:divide-slate-800/80 max-h-[380px] overflow-y-auto">
+            {activeQueue.slice(0, 12).map((card, idx) => {
               const isActive = currentCard?.id === card.id;
+              const kindLabel = CARD_KIND_LABELS[card.cardKind ?? 'concept'];
               return (
                 <button
                   key={card.id}
                   type="button"
+                  disabled={inMicroSession}
                   onClick={() => {
+                    if (inMicroSession) return;
                     if (deckMode === 'due') {
                       setDeckMode('all');
-                      const allFiltered = cards.filter(
-                        (c) => subjectFilter === '全部' || c.subject === subjectFilter
-                      );
+                      const allFiltered = cards.filter((c) => {
+                        if (subjectFilter !== '全部' && c.subject !== subjectFilter) return false;
+                        if (cardKindFilter !== '全部' && (c.cardKind ?? 'concept') !== cardKindFilter)
+                          return false;
+                        return true;
+                      });
                       const pos = allFiltered.findIndex((c) => c.id === card.id);
                       setBrowseIndex(Math.max(0, pos));
                     } else {
                       setBrowseIndex(idx);
                     }
-                    setRevealed(false);
-                    setEditingCardId(null);
+                    resetCardViewState();
                   }}
-                  className={`w-full text-left py-3 px-2 rounded-lg transition-colors ${
+                  className={`w-full text-left py-3 px-2 rounded-lg transition-colors disabled:cursor-default ${
                     isActive
                       ? 'bg-[#EEF5F4] dark:bg-[#132629]'
                       : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
                   }`}
                 >
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {card.subject} · {card.chapter}
+                    <span className="text-[#0E746D] dark:text-[#5EEAD4] font-medium">
+                      {kindLabel}
+                    </span>{' '}
+                    · {card.subject} · {card.chapter}
                   </p>
                   <p className="mt-1 text-sm font-medium text-slate-800 dark:text-slate-200 line-clamp-2">
                     {card.front}
@@ -695,8 +972,8 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                   className="text-base font-semibold text-slate-900 dark:text-slate-100"
                 >
                   {draftCards.length > 0
-                    ? `核对 AI 生成的 ${draftCards.length} 张草稿闪卡`
-                    : '粘贴讲义或网课笔记 · AI 批量制卡'}
+                    ? `核对 AI 生成的 ${draftCards.length} 张草稿记忆卡`
+                    : '粘贴讲义或网课笔记 · 批量制卡'}
                 </h2>
               </div>
               <button
@@ -713,10 +990,9 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
             </div>
 
             {draftCards.length > 0 ? (
-              /* Step 2: Explicit User Verification Gate before committing into FSRS */
               <div className="mt-4 space-y-4">
                 <p className="text-xs text-amber-800 dark:text-amber-300 leading-relaxed">
-                  AI 生成内容可能存在个别数值偏差。请勾选确认无误的考点后再写入 FSRS 长期记忆库：
+                  请对照教材或课程讲义勾选确认无误的考点后再写入 FSRS 长期记忆库：
                 </p>
 
                 <div className="space-y-2.5 max-h-[46vh] overflow-y-auto pr-1">
@@ -780,12 +1056,11 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                     onClick={handleConfirmDraftCards}
                     className="min-h-[44px] px-5 py-2 rounded-xl bg-[#0E746D] text-white text-sm font-semibold hover:bg-[#0B5E58]"
                   >
-                    我已核对 · 加入 FSRS 闪卡（{draftCards.filter((d) => d.selected).length}）
+                    我已核对 · 加入记忆库（{draftCards.filter((d) => d.selected).length}）
                   </button>
                 </div>
               </div>
             ) : (
-              /* Step 1: Upload / Paste Notes Form */
               <form onSubmit={handleImportSubmit} className="mt-4 space-y-4">
                 <div>
                   <input
@@ -902,7 +1177,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                     className="min-h-[44px] px-5 py-2 rounded-xl bg-[#0E746D] text-white text-sm font-medium hover:bg-[#0B5E58] disabled:opacity-60 inline-flex items-center gap-2"
                   >
                     {generating && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
-                    <span>{generating ? '正在提炼考点与口诀...' : '生成草稿闪卡供核对'}</span>
+                    <span>{generating ? '正在提炼考点与口诀...' : '生成草稿记忆卡供核对'}</span>
                   </button>
                 </div>
               </form>
