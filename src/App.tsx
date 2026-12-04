@@ -1,0 +1,276 @@
+import React, { useState } from 'react';
+import {
+  BookOpen,
+  CalendarCheck2,
+  Camera,
+  Headphones,
+  Moon,
+  Stethoscope,
+  Sun,
+} from 'lucide-react';
+import { CaseTutorView } from './components/CaseTutorView';
+import { FlashcardView } from './components/FlashcardView';
+import { MistakeLabView } from './components/MistakeLabView';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { PodcastView } from './components/PodcastView';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { TodayView, type AppTab } from './components/TodayView';
+import { useStudyStore } from './hooks/useStudyStore';
+import type { NursingSubject } from './types/study';
+import { getDueCards } from './utils/fsrsEngine';
+
+const NAV_ITEMS: Array<{
+  id: AppTab;
+  label: string;
+  mobileLabel: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: 'today', label: '今日计划', mobileLabel: '今日', icon: CalendarCheck2 },
+  { id: 'cards', label: '口诀闪卡', mobileLabel: '闪卡', icon: BookOpen },
+  { id: 'mistakes', label: '拍题拆解', mobileLabel: '拍题', icon: Camera },
+  { id: 'cases', label: 'A3/A4病例', mobileLabel: '病例', icon: Stethoscope },
+];
+
+export default function App() {
+  const store = useStudyStore();
+  const [activeTab, setActiveTab] = useState<AppTab>('today');
+  const [cardSubjectHint, setCardSubjectHint] = useState<NursingSubject | '全部'>('全部');
+  const [showAudioDrawer, setShowAudioDrawer] = useState(false);
+
+  const dueCount = getDueCards(store.cards).length;
+
+  const handleNavigate = (tab: AppTab, subject?: NursingSubject) => {
+    if (tab === 'cards' && subject) {
+      setCardSubjectHint(subject);
+    } else if (tab === 'cards') {
+      setCardSubjectHint('全部');
+    }
+    setActiveTab(tab);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  return (
+    <div className="min-h-screen bg-[#F6F8F9] dark:bg-[#0D1418] text-slate-900 dark:text-slate-100">
+      <OfflineIndicator />
+
+      {/* Mobile Compact Top Bar (52px high -> combined with 60px bottom bar = 112px <= 15% of 844px) */}
+      <header className="lg:hidden sticky top-0 z-30 h-[52px] bg-white/90 dark:bg-[#111A1F]/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800 px-4 flex items-center justify-between gap-3">
+        <a
+          href="#top"
+          onClick={(e) => {
+            e.preventDefault();
+            handleNavigate('today');
+          }}
+          className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-50 whitespace-nowrap shrink-0"
+        >
+          护小记
+        </a>
+
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowAudioDrawer(true)}
+            aria-label="打开耳边听学"
+            className="min-h-[40px] px-2.5 flex items-center justify-center gap-1 rounded-xl text-xs font-medium text-[#0E746D] dark:text-[#5EEAD4] hover:bg-[#EEF5F4] dark:hover:bg-[#16292D] transition-colors whitespace-nowrap"
+          >
+            <Headphones className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>听学</span>
+          </button>
+          <button
+            type="button"
+            onClick={store.toggleDarkMode}
+            aria-label={store.profile.darkMode ? '切换到日间明亮模式' : '切换到夜班护眼暗色模式'}
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+          >
+            {store.profile.darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </button>
+          <PWAInstallButton compact />
+        </div>
+      </header>
+
+      <div className="flex min-h-screen w-full overflow-x-clip">
+        {/* Desktop Left Navigation Rail */}
+        <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white dark:bg-[#111A1F] border-r border-slate-200/80 dark:border-slate-800 px-5 py-6 justify-between">
+          <div>
+            <a
+              href="#top"
+              onClick={(e) => {
+                e.preventDefault();
+                handleNavigate('today');
+              }}
+              className="block text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50 px-2 whitespace-nowrap"
+            >
+              护小记
+            </a>
+
+            <nav aria-label="主导航" className="mt-8 space-y-1.5">
+              {NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleNavigate(item.id)}
+                    aria-current={active ? 'page' : undefined}
+                    className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-xl flex items-center justify-between text-sm font-medium transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-[#EEF5F4] dark:bg-[#132928] text-[#0E746D] dark:text-[#5EEAD4]'
+                        : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-slate-100'
+                    }`}
+                  >
+                    <span className="flex items-center gap-3">
+                      <Icon className="w-[18px] h-[18px] shrink-0" aria-hidden="true" />
+                      <span>{item.label}</span>
+                    </span>
+                    {item.id === 'cards' && dueCount > 0 && (
+                      <span className="font-mono-num text-xs text-slate-500 dark:text-slate-400">
+                        {dueCount}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+
+            {/* Lightweight Ear-Study Drawer Trigger */}
+            <div className="mt-6 pt-5 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setShowAudioDrawer(true)}
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#F6F9F9] dark:bg-[#132226] hover:bg-[#EEF5F4] dark:hover:bg-[#172B30] text-sm font-medium text-[#0E746D] dark:text-[#5EEAD4] flex items-center justify-between transition-colors whitespace-nowrap"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Headphones className="w-[18px] h-[18px] shrink-0" aria-hidden="true" />
+                  <span>耳边听学</span>
+                </span>
+                <span className="font-mono-num text-xs opacity-80">{store.podcasts.length} 期</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-3 pt-4 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={store.toggleDarkMode}
+              className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+            >
+              {store.profile.darkMode ? (
+                <>
+                  <Sun className="w-4 h-4" aria-hidden="true" />
+                  <span>日间明亮模式</span>
+                </>
+              ) : (
+                <>
+                  <Moon className="w-4 h-4" aria-hidden="true" />
+                  <span>夜班护眼模式</span>
+                </>
+              )}
+            </button>
+            <div className="flex justify-center">
+              <PWAInstallButton />
+            </div>
+          </div>
+        </aside>
+
+        {/* Main Scrollable Content Area */}
+        <main className="flex-1 min-w-0 w-full lg:pl-64 pb-24 lg:pb-12">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-5 lg:py-8">
+            {activeTab === 'today' && (
+              <TodayView
+                profile={store.profile}
+                cards={store.cards}
+                mistakes={store.mistakes}
+                daily={store.daily}
+                onShiftChange={store.setShiftMode}
+                onExamDateChange={store.setExamDate}
+                onNavigate={handleNavigate}
+                onOpenAudio={() => setShowAudioDrawer(true)}
+              />
+            )}
+
+            {activeTab === 'cards' && (
+              <FlashcardView
+                key={cardSubjectHint}
+                cards={store.cards}
+                initialSubject={cardSubjectHint}
+                onReview={store.recordCardReview}
+                onToggleStar={store.toggleCardStar}
+                onAddCards={store.addFlashcards}
+              />
+            )}
+
+            {activeTab === 'mistakes' && (
+              <MistakeLabView
+                mistakes={store.mistakes}
+                onAddMistake={store.addMistake}
+                onConvertToCard={store.convertMistakeToCard}
+                onToggleMastered={store.toggleMistakeMastered}
+                onDeleteMistake={store.deleteMistake}
+              />
+            )}
+
+            {activeTab === 'cases' && (
+              <CaseTutorView
+                cases={store.cases}
+                onAddCase={store.addCase}
+                onCaseCompleted={store.recordCaseCompleted}
+                onSaveAsFlashcard={(card) => store.addFlashcards([card])}
+              />
+            )}
+          </div>
+        </main>
+      </div>
+
+      {/* Lightweight Ear-Study Modal / Bottom-Sheet Drawer */}
+      {showAudioDrawer && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="耳边听学"
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <div className="w-full sm:max-w-xl rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#131C21] border border-slate-200 dark:border-slate-800 overflow-hidden shadow-xl">
+            <PodcastView
+              episodes={store.podcasts}
+              onAddPodcast={store.addPodcast}
+              onMarkListened={store.recordPodcastListened}
+              onClose={() => setShowAudioDrawer(false)}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Fixed Bottom 4-Tab Bar (60px height, thumb zone ergonomics) */}
+      <nav
+        aria-label="底部功能切换"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#111A1F]/95 backdrop-blur-md border-t border-slate-200/80 dark:border-slate-800 pb-safe"
+      >
+        <div className="grid grid-cols-4 h-[60px]">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => handleNavigate(item.id)}
+                aria-current={active ? 'page' : undefined}
+                className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                  active
+                    ? 'text-[#0E746D] dark:text-[#5EEAD4]'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                <Icon className="w-5 h-5" aria-hidden="true" />
+                <span className="text-[11px] font-medium tracking-tight leading-none mt-0.5">
+                  {item.mobileLabel}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+    </div>
+  );
+}

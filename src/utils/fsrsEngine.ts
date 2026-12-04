@@ -1,0 +1,196 @@
+import {
+  createEmptyCard,
+  fsrs,
+  generatorParameters,
+  Rating,
+  State,
+  type Card,
+  type Grade,
+} from 'ts-fsrs';
+import {
+  NURSING_SUBJECTS,
+  type FsrsRatingKey,
+  type NursingSubject,
+  type SerializedFsrsCard,
+  type StudyFlashcard,
+} from '../types/study';
+
+const scheduler = fsrs(
+  generatorParameters({
+    enable_fuzz: false,
+    maximum_interval: 180,
+  })
+);
+
+const RATING_MAP: Record<FsrsRatingKey, Grade> = {
+  Again: Rating.Again,
+  Hard: Rating.Hard,
+  Good: Rating.Good,
+  Easy: Rating.Easy,
+};
+
+export function serializeFsrsCard(card: Card): SerializedFsrsCard {
+  return {
+    due: card.due.toISOString(),
+    stability: card.stability,
+    difficulty: card.difficulty,
+    scheduled_days: card.scheduled_days,
+    learning_steps: card.learning_steps,
+    reps: card.reps,
+    lapses: card.lapses,
+    state: card.state,
+    last_review: card.last_review ? card.last_review.toISOString() : undefined,
+  };
+}
+
+export function deserializeFsrsCard(raw: SerializedFsrsCard): Card {
+  return {
+    due: new Date(raw.due),
+    stability: raw.stability,
+    difficulty: raw.difficulty,
+    scheduled_days: raw.scheduled_days,
+    learning_steps: raw.learning_steps ?? 0,
+    reps: raw.reps,
+    lapses: raw.lapses,
+    state: raw.state as State,
+    last_review: raw.last_review ? new Date(raw.last_review) : undefined,
+  };
+}
+
+export function createInitialFsrsState(now: Date = new Date()): SerializedFsrsCard {
+  const empty = createEmptyCard(now);
+  return serializeFsrsCard(empty);
+}
+
+export function createStudyFlashcard(
+  input: {
+    id: string;
+    subject: NursingSubject;
+    chapter: string;
+    front: string;
+    back: string;
+    mnemonic: string;
+    linkNote: string;
+    source?: 'seed' | 'mistake' | 'notes';
+  },
+  now: Date = new Date()
+): StudyFlashcard {
+  return {
+    ...input,
+    starred: false,
+    createdAt: now.toISOString(),
+    fsrs: createInitialFsrsState(now),
+  };
+}
+
+export function reviewFlashcard(
+  flashcard: StudyFlashcard,
+  ratingKey: FsrsRatingKey,
+  now: Date = new Date()
+): StudyFlashcard {
+  const card = deserializeFsrsCard(flashcard.fsrs);
+  const recordLog = scheduler.repeat(card, now);
+  const nextCard = recordLog[RATING_MAP[ratingKey]].card;
+  return {
+    ...flashcard,
+    fsrs: serializeFsrsCard(nextCard),
+  };
+}
+
+export function formatIntervalLabel(from: Date, to: Date): string {
+  const diffMs = Math.max(0, to.getTime() - from.getTime());
+  const diffMin = Math.round(diffMs / 60000);
+  if (diffMin < 60) {
+    return `${Math.max(1, diffMin)}分钟`;
+  }
+  const diffHours = Math.round(diffMin / 60);
+  if (diffHours < 24) {
+    return `${diffHours}小时`;
+  }
+  const diffDays = Math.round(diffHours / 24);
+  if (diffDays < 30) {
+    return `${diffDays}天`;
+  }
+  const diffMonths = (diffDays / 30).toFixed(1).replace(/\.0$/, '');
+  return `${diffMonths}个月`;
+}
+
+export function getSchedulingPreview(
+  flashcard: StudyFlashcard,
+  now: Date = new Date()
+): Record<FsrsRatingKey, string> {
+  const card = deserializeFsrsCard(flashcard.fsrs);
+  const recordLog = scheduler.repeat(card, now);
+  return {
+    Again: formatIntervalLabel(now, recordLog[Rating.Again].card.due),
+    Hard: formatIntervalLabel(now, recordLog[Rating.Hard].card.due),
+    Good: formatIntervalLabel(now, recordLog[Rating.Good].card.due),
+    Easy: formatIntervalLabel(now, recordLog[Rating.Easy].card.due),
+  };
+}
+
+export function isCardDue(flashcard: StudyFlashcard, now: Date = new Date()): boolean {
+  return new Date(flashcard.fsrs.due).getTime() <= now.getTime();
+}
+
+export function getDueCards(
+  cards: StudyFlashcard[],
+  now: Date = new Date(),
+  subjectFilter?: NursingSubject | '全部'
+): StudyFlashcard[] {
+  return cards
+    .filter((c) => {
+      if (subjectFilter && subjectFilter !== '全部' && c.subject !== subjectFilter) {
+        return false;
+      }
+      return isCardDue(c, now);
+    })
+    .sort((a, b) => {
+      // Prioritize lapses / learning cards before brand-new cards
+      const aLapse = a.fsrs.lapses > 0 ? 0 : a.fsrs.reps > 0 ? 1 : 2;
+      const bLapse = b.fsrs.lapses > 0 ? 0 : b.fsrs.reps > 0 ? 1 : 2;
+      if (aLapse !== bLapse) return aLapse - bLapse;
+      return new Date(a.fsrs.due).getTime() - new Date(b.fsrs.due).getTime();
+    });
+}
+
+export interface SubjectMasteryStat {
+  subject: NursingSubject;
+  totalCards: number;
+  dueCards: number;
+  masteredCards: number;
+  lapseCount: number;
+  masteryPercent: number;
+}
+
+export function computeSubjectMastery(
+  cards: StudyFlashcard[],
+  now: Date = new Date()
+): SubjectMasteryStat[] {
+  return NURSING_SUBJECTS.map((subject) => {
+    const subCards = cards.filter((c) => c.subject === subject);
+    const totalCards = subCards.length;
+    const dueCards = subCards.filter((c) => isCardDue(c, now)).length;
+    // Considered mastered when FSRS stability >= 3 days or scheduled_days >= 3 and state is Review
+    const masteredCards = subCards.filter(
+      (c) => c.fsrs.state === State.Review && (c.fsrs.stability >= 3 || c.fsrs.scheduled_days >= 3)
+    ).length;
+    const lapseCount = subCards.reduce((sum, c) => sum + c.fsrs.lapses, 0);
+    // Weighted mastery: partial credit for reviewed cards + full credit for stable cards
+    const scoreSum = subCards.reduce((sum, c) => {
+      if (c.fsrs.state === State.Review && c.fsrs.stability >= 3) return sum + 1;
+      if (c.fsrs.reps > 0) return sum + 0.45;
+      return sum + 0.08; // baseline familiarity
+    }, 0);
+    const masteryPercent = totalCards === 0 ? 0 : Math.min(100, Math.round((scoreSum / totalCards) * 100));
+
+    return {
+      subject,
+      totalCards,
+      dueCards,
+      masteredCards,
+      lapseCount,
+      masteryPercent,
+    };
+  });
+}
