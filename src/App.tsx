@@ -1,12 +1,15 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   BookOpen,
   CalendarCheck2,
   Camera,
   Headphones,
   Moon,
+  ShieldCheck,
   Stethoscope,
   Sun,
+  X,
 } from 'lucide-react';
 import { CaseTutorView } from './components/CaseTutorView';
 import { FlashcardView } from './components/FlashcardView';
@@ -14,9 +17,11 @@ import { MistakeLabView } from './components/MistakeLabView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PodcastView } from './components/PodcastView';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { SettingsModal, type AuthStatusPayload } from './components/SettingsModal';
 import { TodayView, type AppTab } from './components/TodayView';
 import { useStudyStore } from './hooks/useStudyStore';
 import type { NursingSubject } from './types/study';
+import { apiFetch } from './utils/apiClient';
 import { getDueCards } from './utils/fsrsEngine';
 
 const NAV_ITEMS: Array<{
@@ -36,8 +41,26 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('today');
   const [cardSubjectHint, setCardSubjectHint] = useState<NursingSubject | '全部'>('全部');
   const [showAudioDrawer, setShowAudioDrawer] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [authStatus, setAuthStatus] = useState<AuthStatusPayload | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    apiFetch('/api/auth/status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: AuthStatusPayload | null) => {
+        if (active && data) setAuthStatus(data);
+      })
+      .catch(() => {
+        // Offline mode
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const dueCount = getDueCards(store.cards).length;
+  const needsInviteUnlock = Boolean(authStatus?.authEnabled && !authStatus.authenticated);
 
   const handleNavigate = (tab: AppTab, subject?: NursingSubject) => {
     if (tab === 'cards' && subject) {
@@ -53,8 +76,8 @@ export default function App() {
     <div className="min-h-screen bg-[#F6F8F9] dark:bg-[#0D1418] text-slate-900 dark:text-slate-100">
       <OfflineIndicator />
 
-      {/* Mobile Compact Top Bar (52px high -> combined with 60px bottom bar = 112px <= 15% of 844px) */}
-      <header className="lg:hidden sticky top-0 z-30 h-[52px] bg-white/90 dark:bg-[#111A1F]/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800 px-4 flex items-center justify-between gap-3">
+      {/* Mobile Compact Top Bar (52px high) */}
+      <header className="lg:hidden sticky top-0 z-30 h-[52px] bg-white/90 dark:bg-[#111A1F]/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800 px-4 flex items-center justify-between gap-2">
         <a
           href="#top"
           onClick={(e) => {
@@ -75,6 +98,20 @@ export default function App() {
           >
             <Headphones className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span>听学</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowSettings(true)}
+            aria-label="打开口令设置与数据备份"
+            className="relative min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+          >
+            <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+            {needsInviteUnlock && (
+              <span
+                aria-hidden="true"
+                className="absolute top-2 right-2 w-2 h-2 rounded-full bg-amber-500"
+              />
+            )}
           </button>
           <button
             type="button"
@@ -149,7 +186,22 @@ export default function App() {
             </div>
           </div>
 
-          <div className="space-y-3 pt-4 border-t border-slate-100 dark:border-slate-800">
+          <div className="space-y-2.5 pt-4 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setShowSettings(true)}
+              className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-between gap-2 transition-colors whitespace-nowrap"
+            >
+              <span className="flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-[#0E746D] dark:text-[#5EEAD4]" aria-hidden="true" />
+                <span>设置与数据备份</span>
+              </span>
+              {needsInviteUnlock && (
+                <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                  待解锁
+                </span>
+              )}
+            </button>
             <button
               type="button"
               onClick={store.toggleDarkMode}
@@ -176,6 +228,36 @@ export default function App() {
         {/* Main Scrollable Content Area */}
         <main className="flex-1 min-w-0 w-full lg:pl-64 pb-24 lg:pb-12">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-5 lg:py-8">
+            {/* Loud localStorage failure warning banner (never fail silently) */}
+            {store.storageError && (
+              <div
+                role="alert"
+                className="mb-5 rounded-2xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="flex items-start gap-2.5 text-xs text-rose-800 dark:text-rose-200">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>{store.storageError}</span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setShowSettings(true)}
+                    className="min-h-[36px] px-3 rounded-lg bg-rose-700 text-white text-xs font-semibold hover:bg-rose-800 whitespace-nowrap"
+                  >
+                    立即导出备份
+                  </button>
+                  <button
+                    type="button"
+                    onClick={store.dismissStorageError}
+                    aria-label="关闭存储提醒"
+                    className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-rose-700 dark:text-rose-300"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            )}
+
             {activeTab === 'today' && (
               <TodayView
                 profile={store.profile}
@@ -196,7 +278,9 @@ export default function App() {
                 initialSubject={cardSubjectHint}
                 onReview={store.recordCardReview}
                 onToggleStar={store.toggleCardStar}
+                onUpdateCard={store.updateFlashcard}
                 onAddCards={store.addFlashcards}
+                onOpenSettings={() => setShowSettings(true)}
               />
             )}
 
@@ -207,6 +291,7 @@ export default function App() {
                 onConvertToCard={store.convertMistakeToCard}
                 onToggleMastered={store.toggleMistakeMastered}
                 onDeleteMistake={store.deleteMistake}
+                onOpenSettings={() => setShowSettings(true)}
               />
             )}
 
@@ -216,11 +301,22 @@ export default function App() {
                 onAddCase={store.addCase}
                 onCaseCompleted={store.recordCaseCompleted}
                 onSaveAsFlashcard={(card) => store.addFlashcards([card])}
+                onOpenSettings={() => setShowSettings(true)}
               />
             )}
           </div>
         </main>
       </div>
+
+      {/* Settings & Backup Modal */}
+      {showSettings && (
+        <SettingsModal
+          onClose={() => setShowSettings(false)}
+          onExportBackup={store.exportBackupJson}
+          onImportBackup={store.importBackupJson}
+          onAuthChanged={setAuthStatus}
+        />
+      )}
 
       {/* Lightweight Ear-Study Modal / Bottom-Sheet Drawer */}
       {showAudioDrawer && (
@@ -236,6 +332,7 @@ export default function App() {
               onAddPodcast={store.addPodcast}
               onMarkListened={store.recordPodcastListened}
               onClose={() => setShowAudioDrawer(false)}
+              onOpenSettings={() => setShowSettings(true)}
             />
           </div>
         </div>

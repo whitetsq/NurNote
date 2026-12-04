@@ -1,0 +1,204 @@
+import { z } from 'zod';
+
+export const NursingSubjectSchema = z.enum([
+  '基础知识',
+  '相关专业知识',
+  '专业知识',
+  '专业实践能力',
+]);
+
+// === 1. Snap-to-Solve (/api/ai/analyze-mistake) ===
+export const AnalyzeMistakeRequestSchema = z
+  .object({
+    text: z.string().max(8000).optional(),
+    imageBase64: z.string().max(12_000_000).optional(),
+    imageMimeType: z
+      .enum(['image/jpeg', 'image/png', 'image/webp', 'image/gif'])
+      .optional(),
+  })
+  .refine((data) => Boolean(data.text?.trim() || data.imageBase64?.trim()), {
+    message: '请先拍一张题目照片，或直接粘贴题干文字。',
+  });
+
+export const AnalyzeMistakeResponseSchema = z.object({
+  title: z.string().trim().min(2).max(80),
+  subject: NursingSubjectSchema.catch('专业知识'),
+  chapter: z.string().trim().min(1).max(60),
+  questionExtract: z.string().trim().min(4).max(1200),
+  correctAnswer: z.string().trim().min(2).max(600),
+  trapAnalysis: z.string().trim().min(2).max(1000),
+  fourSubjectLink: z.object({
+    basic: z.string().trim().min(2).max(500),
+    related: z.string().trim().min(2).max(500),
+    professional: z.string().trim().min(2).max(500),
+    practice: z.string().trim().min(2).max(500),
+  }),
+  mnemonic: z.string().trim().min(2).max(300),
+  flashcardFront: z.string().trim().min(2).max(400),
+  flashcardBack: z.string().trim().min(2).max(800),
+});
+
+// === 2. Generate Flashcards (/api/ai/generate-cards) ===
+export const GenerateCardsRequestSchema = z
+  .object({
+    notes: z.string().max(12000).optional(),
+    fileBase64: z.string().max(14_000_000).optional(),
+    fileMimeType: z.string().max(120).optional(),
+    fileName: z.string().max(200).optional(),
+    subjectHint: NursingSubjectSchema.optional(),
+    count: z.coerce.number().int().min(2).max(8).default(5),
+  })
+  .refine((data) => Boolean(data.notes?.trim() || data.fileBase64?.trim()), {
+    message: '请先上传讲义文件，或粘贴网课笔记内容。',
+  });
+
+export const GeneratedCardItemSchema = z.object({
+  subject: NursingSubjectSchema.catch('专业知识'),
+  chapter: z.string().trim().min(1).max(60),
+  front: z.string().trim().min(4).max(400),
+  back: z.string().trim().min(2).max(800),
+  mnemonic: z.string().trim().min(2).max(300),
+  linkNote: z.string().trim().min(2).max(400),
+});
+
+export const GenerateCardsResponseSchema = z.object({
+  cards: z.array(GeneratedCardItemSchema).min(1).max(10),
+});
+
+// === 3. Socratic Case Tutor (/api/ai/case-tutor) ===
+export const CaseTutorRequestSchema = z.object({
+  caseVignette: z.string().trim().min(5).max(3000),
+  questionStem: z.string().max(800).optional(),
+  options: z.array(z.string().max(400)).max(6).optional(),
+  correctOption: z.string().max(400).optional(),
+  selectedOption: z.string().max(400).optional(),
+  userMessage: z.string().trim().min(1).max(1000),
+  history: z
+    .array(
+      z.object({
+        role: z.enum(['user', 'assistant']),
+        content: z.string().max(1200),
+      })
+    )
+    .max(12)
+    .optional(),
+});
+
+// === 4. Generate Clinical Case (/api/ai/generate-case) ===
+export const GenerateCaseRequestSchema = z.object({
+  topic: z.string().trim().min(2, '请输入想专项练习的疾病主题').max(80),
+});
+
+export const CaseQuestionSchema = z
+  .object({
+    id: z.string().optional(),
+    stem: z.string().trim().min(4).max(500),
+    options: z.array(z.string().trim().min(1).max(300)).min(2).max(6),
+    correctIndex: z.number().int().min(0),
+    socraticHint: z.string().trim().min(2).max(400),
+    explanation: z.string().trim().min(4).max(800),
+    mnemonic: z.string().trim().min(2).max(300),
+  })
+  .refine((q) => q.correctIndex < q.options.length, {
+    message: 'AI 返回的正确答案索引超出选项范围',
+  });
+
+export const GenerateCaseResponseSchema = z.object({
+  title: z.string().trim().min(2).max(80),
+  department: z.string().trim().min(2).max(40),
+  subject: NursingSubjectSchema.catch('专业知识'),
+  vignette: z.string().trim().min(15).max(1500),
+  vitals: z
+    .array(
+      z.object({
+        label: z.string().trim().min(1).max(40),
+        value: z.string().trim().min(1).max(60),
+        abnormal: z.boolean(),
+      })
+    )
+    .min(1)
+    .max(6),
+  keyClues: z.array(z.string().trim().min(1).max(120)).min(1).max(8),
+  questions: z.array(CaseQuestionSchema).min(1).max(5),
+});
+
+// === 5. Generate Podcast Script (/api/ai/generate-podcast-script) ===
+export const GeneratePodcastRequestSchema = z
+  .object({
+    topic: z.string().max(300).optional(),
+    notes: z.string().max(4000).optional(),
+  })
+  .refine((data) => Boolean((data.notes || data.topic || '').trim()), {
+    message: '请输入考点主题或粘贴讲义片段。',
+  });
+
+export const GeneratePodcastResponseSchema = z.object({
+  title: z.string().trim().min(2).max(80),
+  subject: NursingSubjectSchema.catch('专业知识'),
+  durationLabel: z.string().trim().min(2).max(30),
+  summary: z.string().trim().min(4).max(300),
+  keyTakeaways: z.array(z.string().trim().min(2).max(200)).min(1).max(6),
+  lines: z
+    .array(
+      z.object({
+        speaker: z.string().trim().min(1).max(30),
+        text: z.string().trim().min(2).max(600),
+      })
+    )
+    .min(2)
+    .max(20),
+});
+
+// === 6. Study Data Backup / Restore Validation ===
+const SerializedFsrsSchema = z.object({
+  due: z.string(),
+  stability: z.number(),
+  difficulty: z.number(),
+  scheduled_days: z.number(),
+  learning_steps: z.number(),
+  reps: z.number().int().min(0),
+  lapses: z.number().int().min(0),
+  state: z.number().int().min(0).max(3),
+  last_review: z.string().optional(),
+});
+
+export const StudyBackupSchema = z.object({
+  schemaVersion: z.number().int().min(1).max(5),
+  exportedAt: z.string(),
+  data: z.object({
+    profile: z.object({
+      examTrack: z.enum(['junior', 'nurse', 'supervisor']),
+      examDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      shiftMode: z.enum(['off', 'day', 'night']),
+      streakDays: z.number().int().min(0),
+      lastActiveDate: z.string(),
+      darkMode: z.boolean(),
+    }),
+    cards: z.array(
+      z.object({
+        id: z.string().min(1),
+        subject: NursingSubjectSchema,
+        chapter: z.string(),
+        front: z.string(),
+        back: z.string(),
+        mnemonic: z.string(),
+        linkNote: z.string(),
+        starred: z.boolean().optional(),
+        source: z.enum(['seed', 'mistake', 'notes']).optional(),
+        verificationStatus: z.enum(['builtin', 'ai-unverified', 'user-verified']).optional(),
+        createdAt: z.string(),
+        fsrs: SerializedFsrsSchema,
+      })
+    ),
+    mistakes: z.array(z.record(z.string(), z.unknown())),
+    cases: z.array(z.record(z.string(), z.unknown())),
+    podcasts: z.array(z.record(z.string(), z.unknown())),
+    daily: z.object({
+      dateKey: z.string(),
+      cardsReviewed: z.number().int().min(0),
+      casesCompleted: z.number().int().min(0),
+      mistakesAnalyzed: z.number().int().min(0),
+      podcastsListened: z.number().int().min(0),
+    }),
+  }),
+});

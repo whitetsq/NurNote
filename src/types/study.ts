@@ -23,6 +23,8 @@ export interface SerializedFsrsCard {
   last_review?: string;
 }
 
+export type ContentVerificationStatus = 'builtin' | 'ai-unverified' | 'user-verified';
+
 export interface StudyFlashcard {
   id: string;
   subject: NursingSubject;
@@ -33,6 +35,7 @@ export interface StudyFlashcard {
   linkNote: string;
   starred?: boolean;
   source?: 'seed' | 'mistake' | 'notes';
+  verificationStatus?: ContentVerificationStatus;
   createdAt: string;
   fsrs: SerializedFsrsCard;
 }
@@ -58,6 +61,7 @@ export interface MistakeRecord {
   flashcardBack: string;
   mastered: boolean;
   addedToDeck: boolean;
+  verificationStatus?: ContentVerificationStatus;
   createdAt: string;
 }
 
@@ -87,6 +91,7 @@ export interface ClinicalCase {
   keyClues: string[];
   questions: CaseQuestion[];
   source?: 'seed' | 'ai';
+  verificationStatus?: ContentVerificationStatus;
 }
 
 export interface PodcastLine {
@@ -104,6 +109,7 @@ export interface PodcastEpisode {
   lines: PodcastLine[];
   listened?: boolean;
   source?: 'seed' | 'ai';
+  verificationStatus?: ContentVerificationStatus;
 }
 
 export interface DailyProgress {

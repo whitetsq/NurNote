@@ -7,11 +7,11 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: '版本号（例如 v1.0.0）'
+        description: '版本号（例如 v1.0.2）'
         required: false
-        default: 'v1.0.0'
+        default: 'v1.0.2'
       api_base_url:
-        description: '后端服务地址（留空则使用仓库 Secret VITE_API_BASE_URL）'
+        description: '后端服务 HTTPS 地址（留空则使用仓库 Secret VITE_API_BASE_URL）'
         required: false
         default: ''
 
@@ -36,7 +36,7 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Resolve build version & API base URL
+      - name: Resolve build version & validate release settings
         id: meta
         shell: bash
         env:
@@ -46,17 +46,30 @@ jobs:
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             RAW_TAG="${GITHUB_REF_NAME}"
+            IS_TAG_RELEASE="true"
           else
-            RAW_TAG="${INPUT_VERSION:-v1.0.0}"
+            RAW_TAG="${INPUT_VERSION:-v1.0.2}"
+            IS_TAG_RELEASE="false"
           fi
           CLEAN_VER="${RAW_TAG#v}"
+          API_URL="${INPUT_API_URL:-$SECRET_API_URL}"
+          if [[ "$IS_TAG_RELEASE" == "true" && -n "$API_URL" && "$API_URL" != https://* ]]; then
+            echo "::error::正式 Release 构建必须使用 https:// 后端地址，禁止明文 http://"
+            exit 1
+          fi
           echo "tag=${RAW_TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${CLEAN_VER}" >> "$GITHUB_OUTPUT"
-          echo "api_url=${INPUT_API_URL:-$SECRET_API_URL}" >> "$GITHUB_OUTPUT"
-          echo "Building NurNote ${RAW_TAG} (API_BASE_URL set: $([[ -n "${INPUT_API_URL:-$SECRET_API_URL}" ]] && echo yes || echo no))"
+          echo "api_url=${API_URL}" >> "$GITHUB_OUTPUT"
+          echo "is_tag_release=${IS_TAG_RELEASE}" >> "$GITHUB_OUTPUT"
+          echo "Building NurNote ${RAW_TAG} (API_BASE_URL set: $([[ -n "$API_URL" ]] && echo yes || echo no))"
 
       - name: Install dependencies
         run: npm install
+
+      - name: Run typecheck & unit tests
+        run: |
+          npm run lint
+          npm test
 
       - name: Build web frontend bundle
         env:
@@ -77,26 +90,16 @@ jobs:
           cp public/pwa-512x512.png resources/icon-background.png
           npx --yes @capacitor/assets generate --android || echo "Skipped custom icon generation, using default icon"
 
-      - name: Configure Android manifest cleartext & version
+      - name: Configure Android version metadata (HTTPS-only)
         env:
           APP_VERSION: ${{ steps.meta.outputs.version }}
           RUN_NUM: ${{ github.run_number }}
         run: |
           node -e '
             const fs = require("fs");
-            const manifestPath = "android/app/src/main/AndroidManifest.xml";
-            let manifest = fs.readFileSync(manifestPath, "utf8");
-            if (!manifest.includes("usesCleartextTraffic")) {
-              manifest = manifest.replace(
-                "<application",
-                "<application\n        android:usesCleartextTraffic=\"true\""
-              );
-              fs.writeFileSync(manifestPath, manifest);
-            }
-
             const gradlePath = "android/app/build.gradle";
             let gradle = fs.readFileSync(gradlePath, "utf8");
-            const ver = process.env.APP_VERSION || "1.0.0";
+            const ver = process.env.APP_VERSION || "1.0.2";
             const code = Number(process.env.RUN_NUM || "1");
             gradle = gradle
               .replace(/versionCode\s+\d+/, `versionCode ${code}`)
@@ -104,7 +107,7 @@ jobs:
             fs.writeFileSync(gradlePath, gradle);
           '
 
-      - name: Compile Android APK
+      - name: Compile, sign & verify Android APK
         shell: bash
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -112,32 +115,60 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           TAG_NAME: ${{ steps.meta.outputs.tag }}
+          IS_TAG_RELEASE: ${{ steps.meta.outputs.is_tag_release }}
         run: |
           mkdir -p release-output
           chmod +x android/gradlew
-          if [[ -n "$ANDROID_KEYSTORE_BASE64" ]]; then
+          HAS_ALL_SIGNING="true"
+          if [[ -z "$ANDROID_KEYSTORE_BASE64" || -z "$ANDROID_KEYSTORE_PASSWORD" || -z "$ANDROID_KEY_ALIAS" || -z "$ANDROID_KEY_PASSWORD" ]]; then
+            HAS_ALL_SIGNING="false"
+          fi
+
+          if [[ "$IS_TAG_RELEASE" == "true" && "$HAS_ALL_SIGNING" != "true" ]]; then
+            echo "::error::正式 Tag 发版缺少 Android 签名 Secrets（ANDROID_KEYSTORE_*），已中止以防退化为未签名 Debug 包。"
+            exit 1
+          fi
+
+          APK_OUT="release-output/NurNote-${TAG_NAME}.apk"
+          if [[ "$HAS_ALL_SIGNING" == "true" ]]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$GITHUB_WORKSPACE/android/app/release.keystore"
             (cd android && ./gradlew assembleRelease \
               -Pandroid.injected.signing.store.file="$GITHUB_WORKSPACE/android/app/release.keystore" \
               -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
               -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
               -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD")
-            cp android/app/build/outputs/apk/release/app-release.apk "release-output/NurNote-${TAG_NAME}.apk"
-          else
-            (cd android && ./gradlew assembleDebug)
-            cp android/app/build/outputs/apk/debug/app-debug.apk "release-output/NurNote-${TAG_NAME}.apk"
-          fi
-          ls -lh release-output/
+            rm -f "$GITHUB_WORKSPACE/android/app/release.keystore"
+            cp android/app/build/outputs/apk/release/app-release.apk "$APK_OUT"
 
-      - name: Upload APK workflow artifact
+            APKSIGNER_BIN=$(find "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)
+            if [[ -n "$APKSIGNER_BIN" ]]; then
+              "$APKSIGNER_BIN" verify --verbose --print-certs "$APK_OUT"
+            else
+              keytool -printcert -jarfile "$APK_OUT"
+            fi
+          else
+            echo "::warning::workflow_dispatch 未提供签名密钥，仅输出测试用 Debug APK"
+            (cd android && ./gradlew assembleDebug)
+            cp android/app/build/outputs/apk/debug/app-debug.apk "$APK_OUT"
+          fi
+
+          (cd release-output && sha256sum "NurNote-${TAG_NAME}.apk" > "NurNote-${TAG_NAME}.apk.sha256")
+          ls -lh release-output/
+          cat "release-output/NurNote-${TAG_NAME}.apk.sha256"
+
+      - name: Upload APK & SHA256 workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: NurNote-${{ steps.meta.outputs.tag }}-apk
-          path: release-output/*.apk
+          path: |
+            release-output/*.apk
+            release-output/*.sha256
 
-      - name: Attach APK to GitHub Release
+      - name: Attach APK & SHA256 to GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
-          files: release-output/*.apk
+          files: |
+            release-output/*.apk
+            release-output/*.sha256

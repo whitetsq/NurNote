@@ -5,8 +5,10 @@ import {
   SEED_MISTAKES,
   SEED_PODCASTS,
 } from '../data/nursingSeed';
+import { StudyBackupSchema } from '../schemas/aiSchemas';
 import type {
   ClinicalCase,
+  ContentVerificationStatus,
   DailyProgress,
   FsrsRatingKey,
   MistakeRecord,
@@ -20,8 +22,10 @@ import { createStudyFlashcard, reviewFlashcard } from '../utils/fsrsEngine';
 import { getTodayDateKey, updateStreakOnActivity } from '../utils/studyStats';
 
 const STORAGE_KEY = 'hushi_banxue_state_v1';
+const CURRENT_SEED_VERSION = 2;
 
-interface PersistedState {
+export interface PersistedState {
+  seededVersion?: number;
   profile: StudyProfile;
   cards: StudyFlashcard[];
   mistakes: MistakeRecord[];
@@ -29,6 +33,10 @@ interface PersistedState {
   podcasts: PodcastEpisode[];
   daily: DailyProgress;
 }
+
+export type BackupImportResult =
+  | { ok: true; cardCount: number; mistakeCount: number }
+  | { ok: false; error: string };
 
 function getDefaultExamDate(): string {
   // Primary nurse exam in China is typically mid-April each year
@@ -40,21 +48,31 @@ function getDefaultExamDate(): string {
 function createDefaultState(): PersistedState {
   const todayKey = getTodayDateKey();
   return {
+    seededVersion: CURRENT_SEED_VERSION,
     profile: {
       examTrack: 'junior',
       examDate: getDefaultExamDate(),
       shiftMode: 'day',
-      streakDays: 3,
-      lastActiveDate: todayKey,
+      streakDays: 0,
+      lastActiveDate: '',
       darkMode: false,
     },
     cards: createSeedFlashcards(),
-    mistakes: SEED_MISTAKES,
-    cases: SEED_CASES,
-    podcasts: SEED_PODCASTS,
+    mistakes: SEED_MISTAKES.map((m) => ({
+      ...m,
+      verificationStatus: m.verificationStatus ?? 'builtin',
+    })),
+    cases: SEED_CASES.map((c) => ({
+      ...c,
+      verificationStatus: c.verificationStatus ?? 'builtin',
+    })),
+    podcasts: SEED_PODCASTS.map((p) => ({
+      ...p,
+      verificationStatus: p.verificationStatus ?? 'builtin',
+    })),
     daily: {
       dateKey: todayKey,
-      cardsReviewed: 2,
+      cardsReviewed: 0,
       casesCompleted: 0,
       mistakesAnalyzed: 0,
       podcastsListened: 0,
@@ -82,23 +100,28 @@ function loadInitialState(): PersistedState {
             podcastsListened: 0,
           };
 
-    // Merge newly added seed cards without overwriting existing review progress
-    let mergedCards = defaults.cards;
-    if (Array.isArray(parsed.cards) && parsed.cards.length > 0) {
-      const existingIds = new Set(parsed.cards.map((c) => c.id));
-      const newSeeds = defaults.cards.filter((c) => !existingIds.has(c.id));
-      mergedCards = [...parsed.cards, ...newSeeds];
+    // Respect user deletions when seededVersion is already up to date;
+    // only merge brand-new seed cards on first upgrade from legacy storage.
+    let mergedCards: StudyFlashcard[];
+    if (Array.isArray(parsed.cards)) {
+      if ((parsed.seededVersion ?? 1) < CURRENT_SEED_VERSION && parsed.cards.length > 0) {
+        const existingIds = new Set(parsed.cards.map((c) => c.id));
+        const newSeeds = defaults.cards.filter((c) => !existingIds.has(c.id));
+        mergedCards = [...parsed.cards, ...newSeeds];
+      } else {
+        mergedCards = parsed.cards;
+      }
+    } else {
+      mergedCards = defaults.cards;
     }
 
     return {
+      seededVersion: CURRENT_SEED_VERSION,
       profile: { ...defaults.profile, ...(parsed.profile ?? {}) },
       cards: mergedCards,
       mistakes: Array.isArray(parsed.mistakes) ? parsed.mistakes : defaults.mistakes,
-      cases: Array.isArray(parsed.cases) && parsed.cases.length > 0 ? parsed.cases : defaults.cases,
-      podcasts:
-        Array.isArray(parsed.podcasts) && parsed.podcasts.length > 0
-          ? parsed.podcasts
-          : defaults.podcasts,
+      cases: Array.isArray(parsed.cases) ? parsed.cases : defaults.cases,
+      podcasts: Array.isArray(parsed.podcasts) ? parsed.podcasts : defaults.podcasts,
       daily,
     };
   } catch {
@@ -108,12 +131,17 @@ function loadInitialState(): PersistedState {
 
 export function useStudyStore() {
   const [state, setState] = useState<PersistedState>(loadInitialState);
+  const [storageError, setStorageError] = useState<string | null>(null);
 
   useEffect(() => {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // Ignore quota errors gracefully
+      setStorageError(null);
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : '存储空间不足或浏览器限制';
+      setStorageError(
+        `本地保存失败（${detail.slice(0, 60)}）。请立即在右上角「设置」中导出 JSON 备份，避免学习记录丢失。`
+      );
     }
   }, [state]);
 
@@ -126,6 +154,10 @@ export function useStudyStore() {
       root.classList.remove('dark');
     }
   }, [state.profile.darkMode]);
+
+  const dismissStorageError = useCallback(() => {
+    setStorageError(null);
+  }, []);
 
   const setShiftMode = useCallback((shiftMode: ShiftMode) => {
     setState((prev) => ({
@@ -180,6 +212,36 @@ export function useStudyStore() {
     }));
   }, []);
 
+  const verifyFlashcard = useCallback((cardId: string) => {
+    setState((prev) => ({
+      ...prev,
+      cards: prev.cards.map((c) =>
+        c.id === cardId ? { ...c, verificationStatus: 'user-verified' } : c
+      ),
+    }));
+  }, []);
+
+  const updateFlashcard = useCallback(
+    (
+      cardId: string,
+      patch: Partial<Pick<StudyFlashcard, 'front' | 'back' | 'mnemonic' | 'linkNote'>>
+    ) => {
+      setState((prev) => ({
+        ...prev,
+        cards: prev.cards.map((c) =>
+          c.id === cardId
+            ? {
+                ...c,
+                ...patch,
+                verificationStatus: 'user-verified',
+              }
+            : c
+        ),
+      }));
+    },
+    []
+  );
+
   const addFlashcards = useCallback(
     (
       newCards: Array<{
@@ -190,6 +252,7 @@ export function useStudyStore() {
         mnemonic: string;
         linkNote: string;
         source?: 'mistake' | 'notes';
+        verificationStatus?: ContentVerificationStatus;
       }>
     ) => {
       const now = new Date();
@@ -198,6 +261,7 @@ export function useStudyStore() {
           {
             ...item,
             id: `fc-${now.getTime()}-${idx}`,
+            verificationStatus: item.verificationStatus ?? 'user-verified',
           },
           new Date(now.getTime() + idx)
         )
@@ -211,35 +275,39 @@ export function useStudyStore() {
     []
   );
 
-  const addMistake = useCallback((record: Omit<MistakeRecord, 'id' | 'createdAt' | 'mastered' | 'addedToDeck'>) => {
-    const now = new Date();
-    const todayKey = getTodayDateKey(now);
-    const created: MistakeRecord = {
-      ...record,
-      id: `mk-${now.getTime()}`,
-      mastered: false,
-      addedToDeck: false,
-      createdAt: now.toISOString(),
-    };
-    setState((prev) => {
-      const streakUpdate = updateStreakOnActivity(
-        prev.profile.streakDays,
-        prev.profile.lastActiveDate,
-        todayKey
-      );
-      return {
-        ...prev,
-        mistakes: [created, ...prev.mistakes],
-        profile: { ...prev.profile, ...streakUpdate },
-        daily: {
-          ...prev.daily,
-          dateKey: todayKey,
-          mistakesAnalyzed: prev.daily.mistakesAnalyzed + 1,
-        },
+  const addMistake = useCallback(
+    (record: Omit<MistakeRecord, 'id' | 'createdAt' | 'mastered' | 'addedToDeck'>) => {
+      const now = new Date();
+      const todayKey = getTodayDateKey(now);
+      const created: MistakeRecord = {
+        ...record,
+        verificationStatus: record.verificationStatus ?? 'ai-unverified',
+        id: `mk-${now.getTime()}`,
+        mastered: false,
+        addedToDeck: false,
+        createdAt: now.toISOString(),
       };
-    });
-    return created;
-  }, []);
+      setState((prev) => {
+        const streakUpdate = updateStreakOnActivity(
+          prev.profile.streakDays,
+          prev.profile.lastActiveDate,
+          todayKey
+        );
+        return {
+          ...prev,
+          mistakes: [created, ...prev.mistakes],
+          profile: { ...prev.profile, ...streakUpdate },
+          daily: {
+            ...prev.daily,
+            dateKey: todayKey,
+            mistakesAnalyzed: prev.daily.mistakesAnalyzed + 1,
+          },
+        };
+      });
+      return created;
+    },
+    []
+  );
 
   const convertMistakeToCard = useCallback((mistakeId: string) => {
     const now = new Date();
@@ -256,6 +324,7 @@ export function useStudyStore() {
           mnemonic: target.mnemonic,
           linkNote: `基础：${target.fourSubjectLink.basic}｜实践：${target.fourSubjectLink.practice}`,
           source: 'mistake',
+          verificationStatus: 'user-verified',
         },
         now
       );
@@ -263,7 +332,14 @@ export function useStudyStore() {
         ...prev,
         cards: [newCard, ...prev.cards],
         mistakes: prev.mistakes.map((m) =>
-          m.id === mistakeId ? { ...m, addedToDeck: true } : m
+          m.id === mistakeId
+            ? {
+                ...m,
+                addedToDeck: true,
+                verificationStatus:
+                  m.verificationStatus === 'builtin' ? 'builtin' : 'user-verified',
+              }
+            : m
         ),
       };
     });
@@ -290,6 +366,7 @@ export function useStudyStore() {
       ...newCase,
       id: `case-${Date.now()}`,
       source: 'ai',
+      verificationStatus: 'ai-unverified',
       questions: newCase.questions.map((q, idx) => ({
         ...q,
         id: q.id || `q-${Date.now()}-${idx}`,
@@ -327,6 +404,7 @@ export function useStudyStore() {
       ...episode,
       id: `pod-${Date.now()}`,
       source: 'ai',
+      verificationStatus: 'ai-unverified',
     };
     setState((prev) => ({
       ...prev,
@@ -361,13 +439,67 @@ export function useStudyStore() {
     });
   }, []);
 
+  const exportBackupJson = useCallback((): string => {
+    const payload = {
+      schemaVersion: 1,
+      exportedAt: new Date().toISOString(),
+      data: {
+        profile: state.profile,
+        cards: state.cards,
+        mistakes: state.mistakes,
+        cases: state.cases,
+        podcasts: state.podcasts,
+        daily: state.daily,
+      },
+    };
+    return JSON.stringify(payload, null, 2);
+  }, [state]);
+
+  const importBackupJson = useCallback((rawText: string): BackupImportResult => {
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(rawText);
+    } catch {
+      return { ok: false, error: '文件不是有效的 JSON 格式，请检查是否选错备份文件。' };
+    }
+
+    const validated = StudyBackupSchema.safeParse(parsedJson);
+    if (!validated.success) {
+      return {
+        ok: false,
+        error: '备份文件结构校验未通过，请导入由「护小记」导出的标准备份 JSON。',
+      };
+    }
+
+    const { data } = validated.data;
+    setState({
+      seededVersion: CURRENT_SEED_VERSION,
+      profile: data.profile,
+      cards: data.cards as StudyFlashcard[],
+      mistakes: data.mistakes as unknown as MistakeRecord[],
+      cases: data.cases as unknown as ClinicalCase[],
+      podcasts: data.podcasts as unknown as PodcastEpisode[],
+      daily: data.daily,
+    });
+
+    return {
+      ok: true,
+      cardCount: data.cards.length,
+      mistakeCount: data.mistakes.length,
+    };
+  }, []);
+
   return {
     ...state,
+    storageError,
+    dismissStorageError,
     setShiftMode,
     setExamDate,
     toggleDarkMode,
     recordCardReview,
     toggleCardStar,
+    verifyFlashcard,
+    updateFlashcard,
     addFlashcards,
     addMistake,
     convertMistakeToCard,
@@ -377,5 +509,7 @@ export function useStudyStore() {
     recordCaseCompleted,
     addPodcast,
     recordPodcastListened,
+    exportBackupJson,
+    importBackupJson,
   };
 }

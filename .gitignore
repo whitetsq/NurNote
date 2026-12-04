@@ -1,8 +1,21 @@
 node_modules/
 build/
 dist/
+dev-dist/
 coverage/
+android/
+release-output/
+resources/
 .DS_Store
 *.log
 .env*
 !.env.example
+
+# Android signing secrets & local keystores (NEVER commit)
+*.keystore
+*.jks
+*.p12
+*.pem
+*.key
+nurnote-signing/
+签名信息.txt

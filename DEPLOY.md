@@ -2,37 +2,54 @@
 
 ## 一、部署后端服务（供网页版 + 安卓 APK 调用 AI）
 
-在你的服务器上克隆仓库后，任选一种方式启动：
+### 必配与推荐环境变量（腾讯云 CloudBase 云托管 / Docker）
 
-### 方式 1：Docker 一键启动（推荐）
+| 变量名 | 说明 | 是否必须 |
+| --- | --- | --- |
+| `DEEPSEEK_API_KEY` | DeepSeek API 密钥（默认调用 `deepseek-flash`，同时支持文本与拍题识图） | 必须 |
+| `APP_INVITE_CODES` | 访问邀请码，逗号分隔（如 `hushi-a1,hushi-b2`）。**公网部署强烈建议配置**，配置后所有 `/api/ai/*` 接口都需要先在 App「设置」中输入邀请码解锁 | 公网必配 |
+| `APP_TOKEN_SECRET` | 32 位以上随机字符串，用于签发无状态会话令牌（容器重启不失效） | 公网必配 |
+| `DAILY_USER_AI_LIMIT` | 单用户每日 AI 调用次数上限（默认 `40`） | 可选 |
+| `DAILY_GLOBAL_AI_LIMIT` | 全站每日 AI 调用总上限（默认 `120`） | 可选 |
+| `CORS_ORIGIN` | 额外允许跨域访问的前端域名（逗号分隔，禁止 `*`） | 可选 |
+
+### 方式 1：Docker 启动
 ```bash
 docker build -t nurnote .
 docker run -d --name nurnote --restart unless-stopped \
   -p 3000:3000 \
   -e DEEPSEEK_API_KEY="你的DeepSeek密钥" \
+  -e APP_INVITE_CODES="你的邀请码1,朋友邀请码2" \
+  -e APP_TOKEN_SECRET="32位以上随机密钥" \
   nurnote
 ```
 
 ### 方式 2：Node.js 直接启动
 ```bash
 cp .env.example .env
-# 编辑 .env 填入 DEEPSEEK_API_KEY
+# 编辑 .env 填入 DEEPSEEK_API_KEY、APP_INVITE_CODES、APP_TOKEN_SECRET
 npm install
 npm run build
 NODE_ENV=production npx tsx server.ts
 ```
 
-启动后浏览器访问 `http://你的服务器地址:3000/api/health`，看到 `"textProvider":"deepseek","textModel":"deepseek-flash"` 即表示成功。
+### 验证接口
+- 存活检查：`GET https://你的域名/api/health` → 返回 `status: "alive"`、`authEnabled: true`、`keyConfigured: true`。
+- 真实 AI 连通性检测：打开 App 右上角「设置」输入邀请码解锁后，点击「检测 AI 真实连通」（调用受保护的 `POST /api/ai/diagnose`）。
 
 ---
 
-## 二、GitHub Release 自动编译安卓 APK
+## 二、GitHub Release 自动编译签名安卓 APK
 
-1. 打开你的 GitHub 仓库 → **Settings → Secrets and variables → Actions → New repository secret**：
-   - Name 填：`VITE_API_BASE_URL`
-   - Secret 填：你的后端访问地址（例如 `https://nurnote.你的域名.com` 或 `http://你的服务器IP:3000`，末尾不要加 `/`）
-2. 触发自动编译（两种方式任选）：
-   - **正式发版（推荐）**：在 GitHub 仓库右侧点 **Releases → Draft a new release** → 新建 Tag（如 `v1.0.0`）→ 点击 **Publish release**。等待约 2~3 分钟，页面下方会自动出现 `NurNote-v1.0.0.apk` 下载链接。
-   - **手动测试打包**：打开仓库顶部的 **Actions → Build & Release Android APK → Run workflow**，可临时填入后端地址直接编译并在页面底部 Artifacts 里下载 APK。
-
-> 注：未配置正式签名密钥时会自动生成可直接安装的 APK；如需后续发布正式签名版，在 GitHub Secrets 中补充 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` 即可。
+1. 在 GitHub 仓库 **Settings → Secrets and variables → Actions** 配置：
+   - `VITE_API_BASE_URL`：你的后端 **HTTPS** 地址（末尾不要加 `/`）
+   - `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`
+2. 正式发版流程：
+   ```bash
+   git tag v1.0.2
+   git push origin v1.0.2
+   ```
+3. CI 会自动执行：
+   - `npm run lint`（TypeScript 类型检查）与 `npm test`（单元测试）
+   - HTTPS-only 生产构建与 Release 签名（正式 Tag 缺少签名密钥时直接中止，绝不降级为 Debug 包）
+   - `apksigner verify` 证书验签与生成 `.apk.sha256` 校验文件，一并发布到 GitHub Release。

@@ -12,13 +12,14 @@ import {
   X,
 } from 'lucide-react';
 import type { PodcastEpisode } from '../types/study';
-import { apiUrl } from '../utils/apiClient';
+import { apiFetch } from '../utils/apiClient';
 
 interface PodcastViewProps {
   episodes: PodcastEpisode[];
   onAddPodcast: (episode: Omit<PodcastEpisode, 'id' | 'source'>) => PodcastEpisode;
   onMarkListened: (episodeId: string) => void;
   onClose?: () => void;
+  onOpenSettings?: () => void;
 }
 
 const SPEEDS = [0.85, 1, 1.25, 1.5];
@@ -28,6 +29,7 @@ export const PodcastView: React.FC<PodcastViewProps> = ({
   onAddPodcast,
   onMarkListened,
   onClose,
+  onOpenSettings,
 }) => {
   const [selectedId, setSelectedId] = useState<string>(episodes[0]?.id ?? '');
   const [playbackRate, setPlaybackRate] = useState<number>(1);
@@ -129,13 +131,17 @@ export const PodcastView: React.FC<PodcastViewProps> = ({
     setTtsError('');
     setSynthesizing(true);
     try {
-      const res = await fetch(apiUrl('/api/ai/synthesize-podcast'), {
+      const res = await apiFetch('/api/ai/synthesize-podcast', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ lines: episode.lines }),
       });
       const data = await res.json();
       if (!res.ok) {
+        if (data.code === 'AUTH_REQUIRED' && onOpenSettings) {
+          onClose?.();
+          onOpenSettings();
+        }
         throw new Error(data.error || '当前未启用云端语音，请直接点「离线朗读」。');
       }
       const url = `data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`;
@@ -157,13 +163,17 @@ export const PodcastView: React.FC<PodcastViewProps> = ({
     }
     setGeneratingScript(true);
     try {
-      const res = await fetch(apiUrl('/api/ai/generate-podcast-script'), {
+      const res = await apiFetch('/api/ai/generate-podcast-script', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ topic: topicInput.trim() }),
       });
       const data = await res.json();
       if (!res.ok) {
+        if (data.code === 'AUTH_REQUIRED' && onOpenSettings) {
+          onClose?.();
+          onOpenSettings();
+        }
         throw new Error(data.error || '串讲脚本生成失败，请稍后再试。');
       }
       const created = onAddPodcast(data);
@@ -302,6 +312,14 @@ export const PodcastView: React.FC<PodcastViewProps> = ({
                 {episode.subject}
               </span>{' '}
               · {episode.durationLabel}
+              {episode.source === 'ai' && (
+                <>
+                  {' · '}
+                  <span className="text-amber-700 dark:text-amber-400 font-medium">
+                    AI 编排 · 请对照教材核对
+                  </span>
+                </>
+              )}
             </p>
             <h3 className="mt-1 text-base font-bold text-slate-900 dark:text-slate-50">
               {episode.title}

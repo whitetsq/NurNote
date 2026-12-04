@@ -11,7 +11,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { ClinicalCase, NursingSubject } from '../types/study';
-import { apiUrl } from '../utils/apiClient';
+import { apiFetch } from '../utils/apiClient';
 
 interface CaseTutorViewProps {
   cases: ClinicalCase[];
@@ -25,7 +25,9 @@ interface CaseTutorViewProps {
     mnemonic: string;
     linkNote: string;
     source?: 'mistake';
+    verificationStatus?: 'builtin' | 'ai-unverified' | 'user-verified';
   }) => void;
+  onOpenSettings?: () => void;
 }
 
 interface TutorMsg {
@@ -40,6 +42,7 @@ export const CaseTutorView: React.FC<CaseTutorViewProps> = ({
   onAddCase,
   onCaseCompleted,
   onSaveAsFlashcard,
+  onOpenSettings,
 }) => {
   const [activeCaseId, setActiveCaseId] = useState<string>(cases[0]?.id ?? '');
   const [questionIdx, setQuestionIdx] = useState(0);
@@ -99,7 +102,7 @@ export const CaseTutorView: React.FC<CaseTutorViewProps> = ({
     setChatLoading(true);
 
     try {
-      const res = await fetch(apiUrl('/api/ai/case-tutor'), {
+      const res = await apiFetch('/api/ai/case-tutor', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -114,6 +117,10 @@ export const CaseTutorView: React.FC<CaseTutorViewProps> = ({
       });
       const data = await res.json();
       if (!res.ok) {
+        if (data.code === 'AUTH_REQUIRED' && onOpenSettings) {
+          setShowTutorSheet(false);
+          onOpenSettings();
+        }
         throw new Error(data.error || '带教点拨暂时不可用，请稍后再试。');
       }
       setChatHistory([...nextHistory, { role: 'assistant', content: data.reply }]);
@@ -133,13 +140,17 @@ export const CaseTutorView: React.FC<CaseTutorViewProps> = ({
     }
     setGeneratingCase(true);
     try {
-      const res = await fetch(apiUrl('/api/ai/generate-case'), {
+      const res = await apiFetch('/api/ai/generate-case', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ topic: customTopic.trim() }),
       });
       const data = await res.json();
       if (!res.ok) {
+        if (data.code === 'AUTH_REQUIRED' && onOpenSettings) {
+          setShowGenerateModal(false);
+          onOpenSettings();
+        }
         throw new Error(data.error || '病例生成失败，请稍后重试。');
       }
       const created = onAddCase(data);
@@ -223,7 +234,14 @@ export const CaseTutorView: React.FC<CaseTutorViewProps> = ({
           <span className="font-medium text-[#0E746D] dark:text-[#5EEAD4]">
             {activeCase.department}
           </span>{' '}
-          · {activeCase.subject} · 共 {activeCase.questions.length} 小题
+          · {activeCase.subject} · 共 {activeCase.questions.length} 小题 ·{' '}
+          <span
+            className={
+              activeCase.source === 'ai' ? 'text-amber-700 dark:text-amber-400 font-medium' : ''
+            }
+          >
+            {activeCase.source === 'ai' ? 'AI 生成 · 供练习核对' : '内置经典'}
+          </span>
         </p>
         <h2 className="mt-1.5 text-lg font-bold text-slate-900 dark:text-slate-50">
           {activeCase.title}
@@ -407,12 +425,17 @@ export const CaseTutorView: React.FC<CaseTutorViewProps> = ({
                       mnemonic: currentQ.mnemonic,
                       linkNote: `关键题眼：${activeCase.keyClues.join('、')}`,
                       source: 'mistake',
+                      verificationStatus: 'user-verified',
                     });
                     setSavedQIds((prev) => ({ ...prev, [answerKey]: true }));
                   }}
                   className="min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-60 whitespace-nowrap"
                 >
-                  {savedQIds[answerKey] ? '已收进闪卡' : '收进闪卡'}
+                  {savedQIds[answerKey]
+                    ? '已收进闪卡'
+                    : activeCase.source === 'ai'
+                    ? '我已核对 · 收进闪卡'
+                    : '收进闪卡'}
                 </button>
               </div>
 

@@ -1,3 +1,5 @@
+import { getAuthHeaders } from './authSession';
+
 /**
  * Resolves an API path against an optional remote backend base URL.
  * - On Web / PWA (same-origin Express server): baseUrl is empty -> returns '/api/...'
@@ -18,4 +20,19 @@ export function apiUrl(path: string): string {
       ? (import.meta.env.VITE_API_BASE_URL as string | undefined)
       : undefined;
   return resolveApiUrl(path, envBase);
+}
+
+export async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const baseHeaders: Record<string, string> = {};
+  if (init.headers) {
+    const incoming = new Headers(init.headers);
+    incoming.forEach((value, key) => {
+      baseHeaders[key] = value;
+    });
+  }
+  const mergedHeaders = getAuthHeaders(baseHeaders);
+  return fetch(apiUrl(path), {
+    ...init,
+    headers: mergedHeaders,
+  });
 }

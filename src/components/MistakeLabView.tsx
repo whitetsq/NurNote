@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { MISTAKE_SAMPLES } from '../data/nursingSeed';
 import type { MistakeRecord, NursingSubject } from '../types/study';
-import { apiUrl } from '../utils/apiClient';
+import { apiFetch } from '../utils/apiClient';
 
 interface MistakeLabViewProps {
   mistakes: MistakeRecord[];
@@ -22,6 +22,7 @@ interface MistakeLabViewProps {
   onConvertToCard: (mistakeId: string) => void;
   onToggleMastered: (mistakeId: string) => void;
   onDeleteMistake: (mistakeId: string) => void;
+  onOpenSettings?: () => void;
 }
 
 export const MistakeLabView: React.FC<MistakeLabViewProps> = ({
@@ -30,6 +31,7 @@ export const MistakeLabView: React.FC<MistakeLabViewProps> = ({
   onConvertToCard,
   onToggleMastered,
   onDeleteMistake,
+  onOpenSettings,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [textInput, setTextInput] = useState('');
@@ -38,6 +40,7 @@ export const MistakeLabView: React.FC<MistakeLabViewProps> = ({
   const [imageMime, setImageMime] = useState<string>('image/jpeg');
   const [analyzing, setAnalyzing] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [needAuthPrompt, setNeedAuthPrompt] = useState(false);
   const [selectedId, setSelectedId] = useState<string>(mistakes[0]?.id ?? '');
   const [showFourSubject, setShowFourSubject] = useState(false);
 
@@ -74,6 +77,7 @@ export const MistakeLabView: React.FC<MistakeLabViewProps> = ({
   const handleAnalyze = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
+    setNeedAuthPrompt(false);
     if (!textInput.trim() && !imageBase64) {
       setErrorMsg('请先拍一张题目照片，或粘贴题干文字。');
       return;
@@ -81,7 +85,7 @@ export const MistakeLabView: React.FC<MistakeLabViewProps> = ({
 
     setAnalyzing(true);
     try {
-      const res = await fetch(apiUrl('/api/ai/analyze-mistake'), {
+      const res = await apiFetch('/api/ai/analyze-mistake', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -92,6 +96,9 @@ export const MistakeLabView: React.FC<MistakeLabViewProps> = ({
       });
       const data = await res.json();
       if (!res.ok) {
+        if (data.code === 'AUTH_REQUIRED') {
+          setNeedAuthPrompt(true);
+        }
         throw new Error(data.error || '题目拆解失败，请稍后重试。');
       }
 
@@ -106,6 +113,7 @@ export const MistakeLabView: React.FC<MistakeLabViewProps> = ({
         mnemonic: data.mnemonic,
         flashcardFront: data.flashcardFront,
         flashcardBack: data.flashcardBack,
+        verificationStatus: 'ai-unverified',
       });
 
       setSelectedId(created.id);
@@ -217,9 +225,20 @@ export const MistakeLabView: React.FC<MistakeLabViewProps> = ({
             </div>
 
             {errorMsg && (
-              <p role="alert" className="text-xs font-medium text-rose-700 dark:text-rose-400">
-                {errorMsg}
-              </p>
+              <div role="alert" className="space-y-1.5">
+                <p className="text-xs font-medium text-rose-700 dark:text-rose-400">
+                  {errorMsg}
+                </p>
+                {needAuthPrompt && onOpenSettings && (
+                  <button
+                    type="button"
+                    onClick={onOpenSettings}
+                    className="text-xs font-semibold text-[#0E746D] dark:text-[#5EEAD4] underline"
+                  >
+                    立即打开设置输入邀请码
+                  </button>
+                )}
+              </div>
             )}
 
             <button
@@ -299,7 +318,19 @@ export const MistakeLabView: React.FC<MistakeLabViewProps> = ({
                       {selectedMistake.subject}
                     </span>{' '}
                     · {selectedMistake.chapter} ·{' '}
-                    {selectedMistake.mastered ? '已掌握' : '高频考点'}
+                    <span
+                      className={
+                        selectedMistake.verificationStatus === 'ai-unverified'
+                          ? 'text-amber-700 dark:text-amber-400 font-medium'
+                          : ''
+                      }
+                    >
+                      {selectedMistake.verificationStatus === 'ai-unverified'
+                        ? 'AI 生成 · 待核对'
+                        : selectedMistake.verificationStatus === 'user-verified'
+                        ? '已核对'
+                        : '内置示例'}
+                    </span>
                   </p>
                   <h2 className="mt-1.5 text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-50">
                     {selectedMistake.title}
@@ -347,31 +378,42 @@ export const MistakeLabView: React.FC<MistakeLabViewProps> = ({
                 </p>
               </div>
 
-              {/* 2. Mnemonic + 1-Click Add to FSRS Flashcards */}
-              <div className="rounded-2xl bg-[#EEF5F4] dark:bg-[#132629] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div>
-                  <p className="text-xs font-semibold text-[#0E746D] dark:text-[#5EEAD4]">
-                    记忆口诀
-                  </p>
-                  <p className="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">
-                    {selectedMistake.mnemonic}
-                  </p>
-                </div>
-
-                {selectedMistake.addedToDeck ? (
-                  <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400 whitespace-nowrap shrink-0">
-                    <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                    <span>已收进闪卡</span>
+              {/* 2. Mnemonic + Explicit Verification Gate before FSRS Commit */}
+              <div className="rounded-2xl bg-[#EEF5F4] dark:bg-[#132629] p-4 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div>
+                    <p className="text-xs font-semibold text-[#0E746D] dark:text-[#5EEAD4]">
+                      记忆口诀
+                    </p>
+                    <p className="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">
+                      {selectedMistake.mnemonic}
+                    </p>
                   </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => onConvertToCard(selectedMistake.id)}
-                    className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0E746D] text-white text-xs font-semibold hover:bg-[#0B5E58] transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
-                  >
-                    <Plus className="w-4 h-4" aria-hidden="true" />
-                    <span>收进抗遗忘闪卡</span>
-                  </button>
+
+                  {selectedMistake.addedToDeck ? (
+                    <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400 whitespace-nowrap shrink-0">
+                      <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                      <span>已核对并收进闪卡</span>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onConvertToCard(selectedMistake.id)}
+                      className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0E746D] text-white text-xs font-semibold hover:bg-[#0B5E58] transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+                    >
+                      <Plus className="w-4 h-4" aria-hidden="true" />
+                      <span>
+                        {selectedMistake.verificationStatus === 'ai-unverified'
+                          ? '我已核对 · 收进抗遗忘闪卡'
+                          : '收进抗遗忘闪卡'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+                {selectedMistake.verificationStatus === 'ai-unverified' && !selectedMistake.addedToDeck && (
+                  <p className="text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
+                    AI 拆解供备考辅助，收进长期复习队列前请对照人卫教材核对关键数值与护理禁忌。
+                  </p>
                 )}
               </div>
 

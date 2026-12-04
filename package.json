@@ -9,7 +9,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test": "tsx --test src/utils/*.test.ts src/schemas/*.test.ts server/security/*.test.ts"
   },
   "dependencies": {
     "@google/genai": "^3.7.0",
@@ -23,7 +24,8 @@
     "react-dom": "^19.0.1",
     "ts-fsrs": "^6.0.1",
     "vite": "^8.3.0",
-    "vite-plugin-pwa": "^2.0.0"
+    "vite-plugin-pwa": "^2.0.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.14.0",

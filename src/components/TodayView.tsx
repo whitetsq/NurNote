@@ -407,13 +407,18 @@ export const TodayView: React.FC<TodayViewProps> = ({
           </div>
         </div>
 
-        {/* 4-Subject Mastery Progress */}
+        {/* 4-Subject FSRS Review Progress */}
         <div className="lg:col-span-5 rounded-2xl bg-white dark:bg-[#131C21] border border-slate-200/80 dark:border-slate-800 p-5 sm:p-6">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              四科掌握度追踪
-            </h2>
-            <span className="text-xs text-slate-500 dark:text-slate-400">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                四科复习进度
+              </h2>
+              <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                基于 FSRS 复习估算 · 非考试正确率
+              </p>
+            </div>
+            <span className="text-xs text-slate-500 dark:text-slate-400 shrink-0">
               共 <span className="font-mono-num">{cards.length}</span> 张卡
             </span>
           </div>

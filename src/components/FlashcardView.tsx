@@ -1,10 +1,12 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
+  Check,
   CheckCircle2,
   Eye,
   FileText,
   Loader2,
+  Pencil,
   Plus,
   RotateCcw,
   Upload,
@@ -13,18 +15,33 @@ import {
 } from 'lucide-react';
 import {
   NURSING_SUBJECTS,
+  type ContentVerificationStatus,
   type FsrsRatingKey,
   type NursingSubject,
   type StudyFlashcard,
 } from '../types/study';
-import { apiUrl } from '../utils/apiClient';
+import { apiFetch } from '../utils/apiClient';
 import { getDueCards, getSchedulingPreview } from '../utils/fsrsEngine';
+
+interface DraftGeneratedCard {
+  subject: NursingSubject;
+  chapter: string;
+  front: string;
+  back: string;
+  mnemonic: string;
+  linkNote: string;
+  selected: boolean;
+}
 
 interface FlashcardViewProps {
   cards: StudyFlashcard[];
   initialSubject?: NursingSubject | '全部';
   onReview: (cardId: string, rating: FsrsRatingKey) => void;
   onToggleStar: (cardId: string) => void;
+  onUpdateCard: (
+    cardId: string,
+    patch: Partial<Pick<StudyFlashcard, 'front' | 'back' | 'mnemonic' | 'linkNote'>>
+  ) => void;
   onAddCards: (
     cards: Array<{
       subject: NursingSubject;
@@ -34,8 +51,10 @@ interface FlashcardViewProps {
       mnemonic: string;
       linkNote: string;
       source?: 'notes';
+      verificationStatus?: ContentVerificationStatus;
     }>
   ) => void;
+  onOpenSettings?: () => void;
 }
 
 const RATING_BUTTONS: Array<{
@@ -65,19 +84,36 @@ const RATING_BUTTONS: Array<{
   },
 ];
 
+function getProvenanceLabel(card: StudyFlashcard): { text: string; warn: boolean } {
+  if (card.verificationStatus === 'ai-unverified') {
+    return { text: 'AI 生成 · 待核对', warn: true };
+  }
+  if (card.verificationStatus === 'user-verified') {
+    return { text: '已核对', warn: false };
+  }
+  return { text: '内置高频', warn: false };
+}
+
 export const FlashcardView: React.FC<FlashcardViewProps> = ({
   cards,
   initialSubject = '全部',
   onReview,
   onToggleStar,
+  onUpdateCard,
   onAddCards,
+  onOpenSettings,
 }) => {
   const [subjectFilter, setSubjectFilter] = useState<NursingSubject | '全部'>(initialSubject);
   const [deckMode, setDeckMode] = useState<'due' | 'all' | 'starred'>('due');
   const [revealed, setRevealed] = useState(false);
   const [browseIndex, setBrowseIndex] = useState(0);
 
-  // Import Notes / PDF Handout AI modal state
+  // Inline card correction / edit state
+  const [editingCardId, setEditingCardId] = useState<string | null>(null);
+  const [editBack, setEditBack] = useState('');
+  const [editMnemonic, setEditMnemonic] = useState('');
+
+  // Import Notes / PDF Handout AI modal state + Review Gate
   const handoutInputRef = useRef<HTMLInputElement | null>(null);
   const [showImport, setShowImport] = useState(false);
   const [notesInput, setNotesInput] = useState('');
@@ -89,7 +125,9 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
   } | null>(null);
   const [generating, setGenerating] = useState(false);
   const [importError, setImportError] = useState('');
+  const [needAuthPrompt, setNeedAuthPrompt] = useState(false);
   const [importSuccess, setImportSuccess] = useState('');
+  const [draftCards, setDraftCards] = useState<DraftGeneratedCard[]>([]);
 
   const now = new Date();
 
@@ -118,9 +156,28 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
     if (!currentCard) return;
     onReview(currentCard.id, rating);
     setRevealed(false);
+    setEditingCardId(null);
     if (deckMode !== 'due') {
       setBrowseIndex((idx) => idx + 1);
     }
+  };
+
+  const startEditCard = (card: StudyFlashcard) => {
+    setEditingCardId(card.id);
+    setEditBack(card.back);
+    setEditMnemonic(card.mnemonic);
+  };
+
+  const saveEditCard = () => {
+    if (!editingCardId) return;
+    const trimmedBack = editBack.trim();
+    const trimmedMnemonic = editMnemonic.trim();
+    if (!trimmedBack) return;
+    onUpdateCard(editingCardId, {
+      back: trimmedBack,
+      mnemonic: trimmedMnemonic || '请结合教材记忆关键数值',
+    });
+    setEditingCardId(null);
   };
 
   const speakMnemonic = (text: string) => {
@@ -170,15 +227,16 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
   const handleImportSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setImportError('');
+    setNeedAuthPrompt(false);
     setImportSuccess('');
     if (!notesInput.trim() && !uploadedFile) {
-      setImportError('请先上传 PDF/文本讲义文件，或粘贴网课笔记内容。');
+      setImportError('请先上传讲义截图/文本笔记，或粘贴网课笔记内容。');
       return;
     }
 
     setGenerating(true);
     try {
-      const res = await fetch(apiUrl('/api/ai/generate-cards'), {
+      const res = await apiFetch('/api/ai/generate-cards', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -192,25 +250,51 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
       });
       const data = await res.json();
       if (!res.ok) {
+        if (data.code === 'AUTH_REQUIRED') {
+          setNeedAuthPrompt(true);
+        }
         throw new Error(data.error || '生成闪卡失败，请稍后重试。');
       }
       if (!Array.isArray(data.cards) || data.cards.length === 0) {
         throw new Error('未能从内容中提取出有效考点，请补充更完整的医学描述。');
       }
-      onAddCards(data.cards.map((c: StudyFlashcard) => ({ ...c, source: 'notes' as const })));
-      setImportSuccess(`已生成 ${data.cards.length} 张带口诀的新闪卡并加入今日复习队列。`);
-      setNotesInput('');
-      setUploadedFile(null);
-      if (handoutInputRef.current) handoutInputRef.current.value = '';
-      setDeckMode('due');
-      setSubjectFilter('全部');
-      setRevealed(false);
+      setDraftCards(
+        data.cards.map((c: Omit<DraftGeneratedCard, 'selected'>) => ({
+          ...c,
+          selected: true,
+        }))
+      );
     } catch (err) {
       setImportError(err instanceof Error ? err.message : '生成失败，请稍后再试。');
     } finally {
       setGenerating(false);
     }
   };
+
+  const handleConfirmDraftCards = () => {
+    const selected = draftCards.filter((d) => d.selected);
+    if (selected.length === 0) {
+      setImportError('请至少保留 1 张已核对的闪卡。');
+      return;
+    }
+    onAddCards(
+      selected.map(({ selected: _sel, ...rest }) => ({
+        ...rest,
+        source: 'notes' as const,
+        verificationStatus: 'user-verified' as const,
+      }))
+    );
+    setImportSuccess(`已核对并加入 ${selected.length} 张新闪卡到今日复习队列。`);
+    setDraftCards([]);
+    setNotesInput('');
+    setUploadedFile(null);
+    if (handoutInputRef.current) handoutInputRef.current.value = '';
+    setDeckMode('due');
+    setSubjectFilter('全部');
+    setRevealed(false);
+  };
+
+  const provenance = currentCard ? getProvenanceLabel(currentCard) : null;
 
   return (
     <div className="space-y-5">
@@ -221,7 +305,11 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
             FSRS 抗遗忘口诀闪卡
           </h1>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            当前队列 <span className="font-mono-num font-semibold text-slate-800 dark:text-slate-200">{activeQueue.length}</span> 张 · 根据记忆曲线自动安排下次出现时间
+            当前队列{' '}
+            <span className="font-mono-num font-semibold text-slate-800 dark:text-slate-200">
+              {activeQueue.length}
+            </span>{' '}
+            张 · 根据记忆曲线自动安排下次出现时间
           </p>
         </div>
 
@@ -230,6 +318,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
           onClick={() => {
             setShowImport(true);
             setImportError('');
+            setNeedAuthPrompt(false);
             setImportSuccess('');
           }}
           className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0E746D] text-white text-sm font-medium hover:bg-[#0B5E58] transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
@@ -256,6 +345,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                   setSubjectFilter(subj);
                   setBrowseIndex(0);
                   setRevealed(false);
+                  setEditingCardId(null);
                 }}
                 className={`min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   active
@@ -286,6 +376,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                 setDeckMode(item.id as 'due' | 'all' | 'starred');
                 setBrowseIndex(0);
                 setRevealed(false);
+                setEditingCardId(null);
               }}
               className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
                 deckMode === item.id
@@ -315,6 +406,20 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                     <span className="truncate">{currentCard.chapter}</span>
                     <span aria-hidden="true">·</span>
                     <span className="tabular-nums">已复习 {currentCard.fsrs.reps} 次</span>
+                    {provenance && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span
+                          className={
+                            provenance.warn
+                              ? 'text-amber-700 dark:text-amber-400 font-medium'
+                              : ''
+                          }
+                        >
+                          {provenance.text}
+                        </span>
+                      </>
+                    )}
                   </div>
                   <button
                     type="button"
@@ -341,44 +446,109 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                 {/* Back Reveal Area */}
                 {revealed ? (
                   <div className="mt-6 pt-6 border-t border-slate-100 dark:border-slate-800 space-y-4">
-                    <div>
-                      <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                        精准考点解析
-                      </p>
-                      <p className="mt-1.5 text-[15px] text-slate-800 dark:text-slate-200 leading-relaxed">
-                        {currentCard.back}
-                      </p>
-                    </div>
-
-                    {/* Mnemonic highlight surface (no thick left border) */}
-                    <div className="rounded-2xl bg-[#EEF5F4] dark:bg-[#132629] p-4 flex items-start justify-between gap-3">
-                      <div>
-                        <p className="text-xs font-semibold text-[#0E746D] dark:text-[#5EEAD4]">
-                          记忆口诀
-                        </p>
-                        <p className="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100 leading-relaxed">
-                          {currentCard.mnemonic}
-                        </p>
+                    {editingCardId === currentCard.id ? (
+                      <div className="space-y-3 rounded-2xl bg-slate-50 dark:bg-[#0D1418] p-4 border border-slate-200 dark:border-slate-700">
+                        <div>
+                          <label
+                            htmlFor="edit-card-back"
+                            className="block text-xs font-medium text-slate-600 dark:text-slate-300"
+                          >
+                            修订考点解析
+                          </label>
+                          <textarea
+                            id="edit-card-back"
+                            rows={3}
+                            value={editBack}
+                            onChange={(e) => setEditBack(e.target.value)}
+                            className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C21] p-2.5 text-sm text-slate-900 dark:text-slate-100"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="edit-card-mnemonic"
+                            className="block text-xs font-medium text-slate-600 dark:text-slate-300"
+                          >
+                            修订记忆口诀
+                          </label>
+                          <input
+                            id="edit-card-mnemonic"
+                            type="text"
+                            value={editMnemonic}
+                            onChange={(e) => setEditMnemonic(e.target.value)}
+                            className="mt-1 w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C21] px-3 text-sm text-slate-900 dark:text-slate-100"
+                          />
+                        </div>
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingCardId(null)}
+                            className="min-h-[38px] px-3 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300"
+                          >
+                            取消
+                          </button>
+                          <button
+                            type="button"
+                            onClick={saveEditCard}
+                            className="min-h-[38px] px-3.5 rounded-lg bg-[#0E746D] text-white text-xs font-semibold hover:bg-[#0B5E58] inline-flex items-center gap-1"
+                          >
+                            <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>保存并标为已核对</span>
+                          </button>
+                        </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => speakMnemonic(currentCard.mnemonic)}
-                        aria-label="朗读记忆口诀"
-                        className="min-h-[44px] min-w-[44px] shrink-0 rounded-xl flex items-center justify-center text-[#0E746D] dark:text-[#5EEAD4] hover:bg-white/70 dark:hover:bg-slate-800/70 transition-colors"
-                      >
-                        <Volume2 className="w-5 h-5" />
-                      </button>
-                    </div>
+                    ) : (
+                      <>
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                              精准考点解析
+                            </p>
+                            <p className="mt-1.5 text-[15px] text-slate-800 dark:text-slate-200 leading-relaxed">
+                              {currentCard.back}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => startEditCard(currentCard)}
+                            aria-label="纠错编辑此闪卡"
+                            className="min-h-[36px] px-2.5 rounded-lg text-xs font-medium text-slate-500 hover:text-[#0E746D] dark:text-slate-400 dark:hover:text-[#5EEAD4] inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                          >
+                            <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>纠错</span>
+                          </button>
+                        </div>
 
-                    {/* 4-subject cross link */}
-                    <div>
-                      <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                        四科串联提示
-                      </p>
-                      <p className="mt-1 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                        {currentCard.linkNote}
-                      </p>
-                    </div>
+                        {/* Mnemonic highlight surface */}
+                        <div className="rounded-2xl bg-[#EEF5F4] dark:bg-[#132629] p-4 flex items-start justify-between gap-3">
+                          <div>
+                            <p className="text-xs font-semibold text-[#0E746D] dark:text-[#5EEAD4]">
+                              记忆口诀
+                            </p>
+                            <p className="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100 leading-relaxed">
+                              {currentCard.mnemonic}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => speakMnemonic(currentCard.mnemonic)}
+                            aria-label="朗读记忆口诀"
+                            className="min-h-[44px] min-w-[44px] shrink-0 rounded-xl flex items-center justify-center text-[#0E746D] dark:text-[#5EEAD4] hover:bg-white/70 dark:hover:bg-slate-800/70 transition-colors"
+                          >
+                            <Volume2 className="w-5 h-5" />
+                          </button>
+                        </div>
+
+                        {/* 4-subject cross link */}
+                        <div>
+                          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                            四科串联提示
+                          </p>
+                          <p className="mt-1 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                            {currentCard.linkNote}
+                          </p>
+                        </div>
+                      </>
+                    )}
                   </div>
                 ) : (
                   <div className="mt-10 text-center">
@@ -484,6 +654,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                       setBrowseIndex(idx);
                     }
                     setRevealed(false);
+                    setEditingCardId(null);
                   }}
                   className={`w-full text-left py-3 px-2 rounded-lg transition-colors ${
                     isActive
@@ -507,7 +678,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
         </aside>
       </div>
 
-      {/* Import Notes -> AI Flashcards Modal */}
+      {/* Import Notes -> AI Flashcards Modal (with Explicit Review & Confirm Gate) */}
       {showImport && (
         <div
           role="dialog"
@@ -523,12 +694,17 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                   id="import-notes-title"
                   className="text-base font-semibold text-slate-900 dark:text-slate-100"
                 >
-                  粘贴讲义或网课笔记 · AI 批量制卡
+                  {draftCards.length > 0
+                    ? `核对 AI 生成的 ${draftCards.length} 张草稿闪卡`
+                    : '粘贴讲义或网课笔记 · AI 批量制卡'}
                 </h2>
               </div>
               <button
                 type="button"
-                onClick={() => setShowImport(false)}
+                onClick={() => {
+                  setShowImport(false);
+                  setDraftCards([]);
+                }}
                 aria-label="关闭导入弹窗"
                 className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-slate-500 hover:text-slate-900 dark:text-slate-400"
               >
@@ -536,113 +712,201 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleImportSubmit} className="mt-4 space-y-4">
-              {/* Direct PDF / TXT / Image handout upload */}
-              <div>
-                <input
-                  ref={handoutInputRef}
-                  type="file"
-                  accept=".pdf,.txt,.md,image/*"
-                  onChange={handleHandoutSelect}
-                  className="sr-only"
-                  id="handout-file-input"
-                />
-                {uploadedFile ? (
-                  <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#0E746D]/40 bg-[#EEF5F4] dark:bg-[#132629] px-3.5 py-2.5 text-xs">
-                    <span className="truncate font-medium text-slate-900 dark:text-slate-100">
-                      已选讲义：{uploadedFile.name}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setUploadedFile(null);
-                        if (handoutInputRef.current) handoutInputRef.current.value = '';
-                      }}
-                      aria-label="移除已选讲义文件"
-                      className="min-h-[36px] min-w-[36px] flex items-center justify-center text-slate-500 hover:text-slate-900 dark:text-slate-300"
+            {draftCards.length > 0 ? (
+              /* Step 2: Explicit User Verification Gate before committing into FSRS */
+              <div className="mt-4 space-y-4">
+                <p className="text-xs text-amber-800 dark:text-amber-300 leading-relaxed">
+                  AI 生成内容可能存在个别数值偏差。请勾选确认无误的考点后再写入 FSRS 长期记忆库：
+                </p>
+
+                <div className="space-y-2.5 max-h-[46vh] overflow-y-auto pr-1">
+                  {draftCards.map((card, idx) => (
+                    <label
+                      key={idx}
+                      className={`block rounded-2xl border p-3.5 cursor-pointer transition-colors ${
+                        card.selected
+                          ? 'border-[#0E746D]/60 bg-[#F6F9F9] dark:bg-[#0F1B1F]'
+                          : 'border-slate-200 dark:border-slate-800 opacity-60'
+                      }`}
                     >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-                ) : (
+                      <div className="flex items-start gap-2.5">
+                        <input
+                          type="checkbox"
+                          checked={card.selected}
+                          onChange={() =>
+                            setDraftCards((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, selected: !item.selected } : item
+                              )
+                            )
+                          }
+                          className="mt-1 h-4 w-4 accent-[#0E746D] shrink-0"
+                        />
+                        <div className="min-w-0 space-y-1">
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {card.subject} · {card.chapter}
+                          </p>
+                          <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                            {card.front}
+                          </p>
+                          <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                            答：{card.back}
+                          </p>
+                          <p className="text-xs text-[#0E746D] dark:text-[#5EEAD4]">
+                            口诀：{card.mnemonic}
+                          </p>
+                        </div>
+                      </div>
+                    </label>
+                  ))}
+                </div>
+
+                {importError && (
+                  <p role="alert" className="text-xs font-medium text-rose-700 dark:text-rose-400">
+                    {importError}
+                  </p>
+                )}
+
+                <div className="flex items-center justify-between gap-2 pt-2">
                   <button
                     type="button"
-                    onClick={() => handoutInputRef.current?.click()}
-                    className="w-full min-h-[48px] rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-[#0D1418] hover:border-[#0E746D] px-4 py-2.5 flex items-center justify-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors"
+                    onClick={() => setDraftCards([])}
+                    className="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300"
                   >
-                    <Upload className="w-4 h-4 text-[#0E746D] dark:text-[#5EEAD4]" aria-hidden="true" />
-                    <span>直接上传 PDF 讲义 / TXT 笔记 / 讲义截图（≤10MB）</span>
+                    返回修改笔记
                   </button>
+                  <button
+                    type="button"
+                    onClick={handleConfirmDraftCards}
+                    className="min-h-[44px] px-5 py-2 rounded-xl bg-[#0E746D] text-white text-sm font-semibold hover:bg-[#0B5E58]"
+                  >
+                    我已核对 · 加入 FSRS 闪卡（{draftCards.filter((d) => d.selected).length}）
+                  </button>
+                </div>
+              </div>
+            ) : (
+              /* Step 1: Upload / Paste Notes Form */
+              <form onSubmit={handleImportSubmit} className="mt-4 space-y-4">
+                <div>
+                  <input
+                    ref={handoutInputRef}
+                    type="file"
+                    accept=".pdf,.txt,.md,image/*"
+                    onChange={handleHandoutSelect}
+                    className="sr-only"
+                    id="handout-file-input"
+                  />
+                  {uploadedFile ? (
+                    <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#0E746D]/40 bg-[#EEF5F4] dark:bg-[#132629] px-3.5 py-2.5 text-xs">
+                      <span className="truncate font-medium text-slate-900 dark:text-slate-100">
+                        已选讲义：{uploadedFile.name}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUploadedFile(null);
+                          if (handoutInputRef.current) handoutInputRef.current.value = '';
+                        }}
+                        aria-label="移除已选讲义文件"
+                        className="min-h-[36px] min-w-[36px] flex items-center justify-center text-slate-500 hover:text-slate-900 dark:text-slate-300"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handoutInputRef.current?.click()}
+                      className="w-full min-h-[48px] rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-[#0D1418] hover:border-[#0E746D] px-4 py-2.5 flex items-center justify-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors"
+                    >
+                      <Upload className="w-4 h-4 text-[#0E746D] dark:text-[#5EEAD4]" aria-hidden="true" />
+                      <span>上传讲义截图 / TXT 笔记（≤10MB）</span>
+                    </button>
+                  )}
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="notes-subject-select"
+                    className="block text-xs font-medium text-slate-600 dark:text-slate-300"
+                  >
+                    优先归属科目
+                  </label>
+                  <select
+                    id="notes-subject-select"
+                    value={notesSubject}
+                    onChange={(e) => setNotesSubject(e.target.value as NursingSubject)}
+                    className="mt-1.5 w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1418] px-3 text-sm text-slate-900 dark:text-slate-100"
+                  >
+                    {NURSING_SUBJECTS.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="notes-textarea"
+                    className="block text-xs font-medium text-slate-600 dark:text-slate-300"
+                  >
+                    或粘贴网课笔记 / 补充重点要求
+                  </label>
+                  <textarea
+                    id="notes-textarea"
+                    rows={4}
+                    value={notesInput}
+                    onChange={(e) => setNotesInput(e.target.value)}
+                    placeholder="例如：粘贴老师总结的“产褥感染体温变化、恶露分期与正常持续时间、前置胎盘与胎盘早剥鉴别”..."
+                    className="mt-1.5 w-full rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1418] p-3.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
+                  />
+                </div>
+
+                {importError && (
+                  <div role="alert" className="space-y-1.5">
+                    <p className="text-xs font-medium text-rose-700 dark:text-rose-400">
+                      {importError}
+                    </p>
+                    {needAuthPrompt && onOpenSettings && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowImport(false);
+                          onOpenSettings();
+                        }}
+                        className="text-xs font-semibold text-[#0E746D] dark:text-[#5EEAD4] underline"
+                      >
+                        立即打开设置输入邀请码
+                      </button>
+                    )}
+                  </div>
                 )}
-              </div>
+                {importSuccess && (
+                  <p role="status" className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                    {importSuccess}
+                  </p>
+                )}
 
-              <div>
-                <label
-                  htmlFor="notes-subject-select"
-                  className="block text-xs font-medium text-slate-600 dark:text-slate-300"
-                >
-                  优先归属科目
-                </label>
-                <select
-                  id="notes-subject-select"
-                  value={notesSubject}
-                  onChange={(e) => setNotesSubject(e.target.value as NursingSubject)}
-                  className="mt-1.5 w-full min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1418] px-3 text-sm text-slate-900 dark:text-slate-100"
-                >
-                  {NURSING_SUBJECTS.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="notes-textarea"
-                  className="block text-xs font-medium text-slate-600 dark:text-slate-300"
-                >
-                  或粘贴网课笔记 / 补充重点要求
-                </label>
-                <textarea
-                  id="notes-textarea"
-                  rows={4}
-                  value={notesInput}
-                  onChange={(e) => setNotesInput(e.target.value)}
-                  placeholder="例如：粘贴老师总结的“产褥感染体温变化、恶露分期与正常持续时间、前置胎盘与胎盘早剥鉴别”..."
-                  className="mt-1.5 w-full rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1418] p-3.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
-                />
-              </div>
-
-              {importError && (
-                <p role="alert" className="text-xs font-medium text-rose-700 dark:text-rose-400">
-                  {importError}
-                </p>
-              )}
-              {importSuccess && (
-                <p role="status" className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
-                  {importSuccess}
-                </p>
-              )}
-
-              <div className="flex items-center justify-end gap-2.5 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowImport(false)}
-                  className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-medium text-slate-600 dark:text-slate-300"
-                >
-                  取消
-                </button>
-                <button
-                  type="submit"
-                  disabled={generating}
-                  className="min-h-[44px] px-5 py-2 rounded-xl bg-[#0E746D] text-white text-sm font-medium hover:bg-[#0B5E58] disabled:opacity-60 inline-flex items-center gap-2"
-                >
-                  {generating && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
-                  <span>{generating ? '正在提炼考点与口诀...' : '生成 5 张抗遗忘闪卡'}</span>
-                </button>
-              </div>
-            </form>
+                <div className="flex items-center justify-end gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowImport(false)}
+                    className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-sm font-medium text-slate-600 dark:text-slate-300"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={generating}
+                    className="min-h-[44px] px-5 py-2 rounded-xl bg-[#0E746D] text-white text-sm font-medium hover:bg-[#0B5E58] disabled:opacity-60 inline-flex items-center gap-2"
+                  >
+                    {generating && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
+                    <span>{generating ? '正在提炼考点与口诀...' : '生成草稿闪卡供核对'}</span>
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}

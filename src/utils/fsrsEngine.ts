@@ -9,6 +9,7 @@ import {
 } from 'ts-fsrs';
 import {
   NURSING_SUBJECTS,
+  type ContentVerificationStatus,
   type FsrsRatingKey,
   type NursingSubject,
   type SerializedFsrsCard,
@@ -72,11 +73,14 @@ export function createStudyFlashcard(
     mnemonic: string;
     linkNote: string;
     source?: 'seed' | 'mistake' | 'notes';
+    verificationStatus?: ContentVerificationStatus;
   },
   now: Date = new Date()
 ): StudyFlashcard {
   return {
     ...input,
+    verificationStatus:
+      input.verificationStatus ?? (input.source === 'seed' ? 'builtin' : 'ai-unverified'),
     starred: false,
     createdAt: now.toISOString(),
     fsrs: createInitialFsrsState(now),
