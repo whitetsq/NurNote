@@ -15,14 +15,30 @@ import { CaseTutorView } from './components/CaseTutorView';
 import { FlashcardView } from './components/FlashcardView';
 import { MistakeLabView } from './components/MistakeLabView';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import {
+  hasSeenPermissionGuide,
+  PermissionGuideModal,
+} from './components/PermissionGuideModal';
 import { PodcastView } from './components/PodcastView';
-import { PWAInstallButton } from './components/PWAInstallButton';
 import { SettingsModal, type AuthStatusPayload } from './components/SettingsModal';
 import { TodayView, type AppTab } from './components/TodayView';
+import { UpdateModal } from './components/UpdateModal';
 import { useStudyStore } from './hooks/useStudyStore';
 import type { NursingSubject } from './types/study';
 import { apiFetch } from './utils/apiClient';
+import {
+  getSkippedApkVersion,
+  setSkippedApkVersion,
+  shouldPromptApkUpdate,
+  type ReleaseCheckInfo,
+} from './utils/appUpdate';
 import { getDueCards } from './utils/fsrsEngine';
+import {
+  getCurrentAppVersion,
+  initNativeSafeArea,
+  isNativeAndroidApp,
+  syncSystemBarsTheme,
+} from './utils/nativeBridge';
 
 const NAV_ITEMS: Array<{
   id: AppTab;
@@ -36,14 +52,33 @@ const NAV_ITEMS: Array<{
   { id: 'cases', label: 'A3/A4病例', mobileLabel: '病例', icon: Stethoscope },
 ];
 
+// Guard against duplicate startup release checks across re-mounts or tab switches
+let hasCheckedReleaseThisLaunch = false;
+
 export default function App() {
   const store = useStudyStore();
   const [activeTab, setActiveTab] = useState<AppTab>('today');
   const [cardSubjectHint, setCardSubjectHint] = useState<NursingSubject | '全部'>('全部');
   const [showAudioDrawer, setShowAudioDrawer] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showPermissionGuide, setShowPermissionGuide] = useState(() => !hasSeenPermissionGuide());
+  const [isFirstRunGuide, setIsFirstRunGuide] = useState(() => !hasSeenPermissionGuide());
+  const [availableUpdate, setAvailableUpdate] = useState<ReleaseCheckInfo | null>(null);
   const [authStatus, setAuthStatus] = useState<AuthStatusPayload | null>(null);
 
+  const currentVersion = getCurrentAppVersion();
+
+  // Initialize native Android WindowInsets safe-area CSS variables (no-op on Web/PWA)
+  useEffect(() => {
+    return initNativeSafeArea();
+  }, []);
+
+  // Sync status bar & navigation bar icon contrast + browser theme-color with dark mode
+  useEffect(() => {
+    syncSystemBarsTheme(store.profile.darkMode);
+  }, [store.profile.darkMode]);
+
+  // Check backend auth status asynchronously without blocking startup
   useEffect(() => {
     let active = true;
     apiFetch('/api/auth/status')
@@ -52,12 +87,50 @@ export default function App() {
         if (active && data) setAuthStatus(data);
       })
       .catch(() => {
-        // Offline mode
+        // Offline mode — never block startup
       });
     return () => {
       active = false;
     };
   }, []);
+
+  // Once-per-launch async official GitHub Release check for Android APK (never blocks startup, never confuses PWA)
+  useEffect(() => {
+    if (hasCheckedReleaseThisLaunch) return;
+    hasCheckedReleaseThisLaunch = true;
+    if (!isNativeAndroidApp()) return;
+
+    let active = true;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 5000);
+
+    apiFetch('/api/app/latest-release', { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: ReleaseCheckInfo | null) => {
+        if (!active || !data?.ok || !data.latestVersion) return;
+        const shouldShow = shouldPromptApkUpdate({
+          isNativeApk: true,
+          currentVersion,
+          latestVersion: data.latestVersion,
+          skippedVersion: getSkippedApkVersion(),
+        });
+        if (shouldShow) {
+          setAvailableUpdate(data);
+        }
+      })
+      .catch(() => {
+        // Network error or timeout — fail silently so startup is never blocked
+      })
+      .finally(() => {
+        window.clearTimeout(timer);
+      });
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [currentVersion]);
 
   const dueCount = getDueCards(store.cards).length;
   const needsInviteUnlock = Boolean(authStatus?.authEnabled && !authStatus.authenticated);
@@ -76,58 +149,59 @@ export default function App() {
     <div className="min-h-screen bg-[#F6F8F9] dark:bg-[#0D1418] text-slate-900 dark:text-slate-100">
       <OfflineIndicator />
 
-      {/* Mobile Compact Top Bar (52px high) */}
-      <header className="lg:hidden sticky top-0 z-30 h-[52px] bg-white/90 dark:bg-[#111A1F]/90 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800 px-4 flex items-center justify-between gap-2">
-        <a
-          href="#top"
-          onClick={(e) => {
-            e.preventDefault();
-            handleNavigate('today');
-          }}
-          className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-50 whitespace-nowrap shrink-0"
-        >
-          护小记
-        </a>
+      {/* Mobile Sticky Top Bar with Safe-Area Top Fill (prevents status bar overlap & scroll bleed-through) */}
+      <header className="lg:hidden sticky top-0 z-30 pt-safe px-safe bg-white/95 dark:bg-[#111A1F]/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800">
+        <div className="h-[52px] px-4 flex items-center justify-between gap-2">
+          <a
+            href="#top"
+            onClick={(e) => {
+              e.preventDefault();
+              handleNavigate('today');
+            }}
+            className="text-base font-bold tracking-tight text-slate-900 dark:text-slate-50 whitespace-nowrap shrink-0"
+          >
+            护小记
+          </a>
 
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={() => setShowAudioDrawer(true)}
-            aria-label="打开耳边听学"
-            className="min-h-[40px] px-2.5 flex items-center justify-center gap-1 rounded-xl text-xs font-medium text-[#0E746D] dark:text-[#5EEAD4] hover:bg-[#EEF5F4] dark:hover:bg-[#16292D] transition-colors whitespace-nowrap"
-          >
-            <Headphones className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>听学</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowSettings(true)}
-            aria-label="打开口令设置与数据备份"
-            className="relative min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-          >
-            <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-            {needsInviteUnlock && (
-              <span
-                aria-hidden="true"
-                className="absolute top-2 right-2 w-2 h-2 rounded-full bg-amber-500"
-              />
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={store.toggleDarkMode}
-            aria-label={store.profile.darkMode ? '切换到日间明亮模式' : '切换到夜班护眼暗色模式'}
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-          >
-            {store.profile.darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </button>
-          <PWAInstallButton compact />
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowAudioDrawer(true)}
+              aria-label="打开耳边听学"
+              className="min-h-[40px] px-2.5 flex items-center justify-center gap-1 rounded-xl text-xs font-medium text-[#0E746D] dark:text-[#5EEAD4] hover:bg-[#EEF5F4] dark:hover:bg-[#16292D] transition-colors whitespace-nowrap"
+            >
+              <Headphones className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>听学</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowSettings(true)}
+              aria-label="打开口令设置与数据备份"
+              className="relative min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            >
+              <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+              {needsInviteUnlock && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-2 right-2 w-2 h-2 rounded-full bg-amber-500"
+                />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={store.toggleDarkMode}
+              aria-label={store.profile.darkMode ? '切换到日间明亮模式' : '切换到夜班护眼暗色模式'}
+              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            >
+              {store.profile.darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+          </div>
         </div>
       </header>
 
       <div className="flex min-h-screen w-full overflow-x-clip">
         {/* Desktop Left Navigation Rail */}
-        <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white dark:bg-[#111A1F] border-r border-slate-200/80 dark:border-slate-800 px-5 py-6 justify-between">
+        <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 pt-safe pb-safe bg-white dark:bg-[#111A1F] border-r border-slate-200/80 dark:border-slate-800 px-5 py-6 justify-between">
           <div>
             <a
               href="#top"
@@ -219,14 +293,11 @@ export default function App() {
                 </>
               )}
             </button>
-            <div className="flex justify-center">
-              <PWAInstallButton />
-            </div>
           </div>
         </aside>
 
-        {/* Main Scrollable Content Area */}
-        <main className="flex-1 min-w-0 w-full lg:pl-64 pb-24 lg:pb-12">
+        {/* Main Scrollable Content Area (safe bottom clearance above gesture bar + 60px mobile nav) */}
+        <main className="flex-1 min-w-0 w-full px-safe lg:pl-64 pb-mobile-nav-safe lg:pb-12">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-5 lg:py-8">
             {/* Loud localStorage failure warning banner (never fail silently) */}
             {store.storageError && (
@@ -311,10 +382,44 @@ export default function App() {
       {/* Settings & Backup Modal */}
       {showSettings && (
         <SettingsModal
+          currentVersion={currentVersion}
           onClose={() => setShowSettings(false)}
           onExportBackup={store.exportBackupJson}
           onImportBackup={store.importBackupJson}
           onAuthChanged={setAuthStatus}
+          onOpenPermissionGuide={() => {
+            setShowSettings(false);
+            setIsFirstRunGuide(false);
+            setShowPermissionGuide(true);
+          }}
+          onFoundUpdate={(release) => {
+            setShowSettings(false);
+            setAvailableUpdate(release);
+          }}
+        />
+      )}
+
+      {/* First-Run / On-Demand Permission Explanation Modal (never invokes system prompts) */}
+      {showPermissionGuide && (
+        <PermissionGuideModal
+          isFirstRun={isFirstRunGuide}
+          onClose={() => {
+            setShowPermissionGuide(false);
+            setIsFirstRunGuide(false);
+          }}
+        />
+      )}
+
+      {/* Non-intrusive Official APK Release Update Modal */}
+      {availableUpdate && !showPermissionGuide && (
+        <UpdateModal
+          currentVersion={currentVersion}
+          release={availableUpdate}
+          onSkip={(ver) => {
+            setSkippedApkVersion(ver);
+            setAvailableUpdate(null);
+          }}
+          onClose={() => setAvailableUpdate(null)}
         />
       )}
 
@@ -324,9 +429,9 @@ export default function App() {
           role="dialog"
           aria-modal="true"
           aria-label="耳边听学"
-          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 modal-safe-backdrop"
         >
-          <div className="w-full sm:max-w-xl rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#131C21] border border-slate-200 dark:border-slate-800 overflow-hidden shadow-xl">
+          <div className="w-full sm:max-w-xl rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#131C21] border border-slate-200 dark:border-slate-800 overflow-hidden shadow-xl pb-safe sm:pb-0">
             <PodcastView
               episodes={store.podcasts}
               onAddPodcast={store.addPodcast}
@@ -338,10 +443,10 @@ export default function App() {
         </div>
       )}
 
-      {/* Mobile Fixed Bottom 4-Tab Bar (60px height, thumb zone ergonomics) */}
+      {/* Mobile Fixed Bottom 4-Tab Bar (safe bottom inset above gesture pill / 3-button nav) */}
       <nav
         aria-label="底部功能切换"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#111A1F]/95 backdrop-blur-md border-t border-slate-200/80 dark:border-slate-800 pb-safe"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#111A1F]/95 backdrop-blur-md border-t border-slate-200/80 dark:border-slate-800 pb-safe px-safe"
       >
         <div className="grid grid-cols-4 h-[60px]">
           {NAV_ITEMS.map((item) => {

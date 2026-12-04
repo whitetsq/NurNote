@@ -460,9 +460,9 @@ export const CaseTutorView: React.FC<CaseTutorViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="AI 换新病例"
-          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 modal-safe-backdrop"
         >
-          <div className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#131C21] border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4">
+          <div className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#131C21] border border-slate-200 dark:border-slate-800 p-5 sm:p-6 sheet-safe-bottom sm:pb-6 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-bold text-slate-900 dark:text-slate-50">
                 AI 命制新 A3/A4 病例
@@ -533,9 +533,9 @@ export const CaseTutorView: React.FC<CaseTutorViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="带教点拨"
-          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 modal-safe-backdrop"
         >
-          <div className="w-full sm:max-w-lg max-h-[82vh] rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#131C21] border border-slate-200 dark:border-slate-800 p-5 flex flex-col">
+          <div className="w-full sm:max-w-lg max-h-[82vh] rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#131C21] border border-slate-200 dark:border-slate-800 p-5 sheet-safe-bottom sm:pb-5 flex flex-col">
             <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
               <div>
                 <h2 className="text-sm font-bold text-slate-900 dark:text-slate-50">

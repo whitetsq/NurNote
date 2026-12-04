@@ -3,10 +3,16 @@
   "appName": "护小记",
   "webDir": "dist",
   "android": {
-    "allowMixedContent": false
+    "allowMixedContent": false,
+    "adjustMarginsForEdgeToEdge": "disable"
   },
   "server": {
     "androidScheme": "https",
     "cleartext": false
+  },
+  "plugins": {
+    "StatusBar": {
+      "overlaysWebView": true
+    }
   }
 }

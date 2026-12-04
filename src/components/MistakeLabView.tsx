@@ -34,6 +34,7 @@ export const MistakeLabView: React.FC<MistakeLabViewProps> = ({
   onOpenSettings,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const galleryInputRef = useRef<HTMLInputElement | null>(null);
   const [textInput, setTextInput] = useState('');
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [imageBase64, setImageBase64] = useState<string | null>(null);
@@ -72,6 +73,7 @@ export const MistakeLabView: React.FC<MistakeLabViewProps> = ({
     setImagePreview(null);
     setImageBase64(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
+    if (galleryInputRef.current) galleryInputRef.current.value = '';
   };
 
   const handleAnalyze = async (e: React.FormEvent) => {
@@ -145,7 +147,7 @@ export const MistakeLabView: React.FC<MistakeLabViewProps> = ({
             onSubmit={handleAnalyze}
             className="rounded-2xl bg-white dark:bg-[#131C21] border border-slate-200/80 dark:border-slate-800 p-5 space-y-4"
           >
-            {/* Camera / Photo picker */}
+            {/* On-demand Camera capture + Android System Photo Picker (zero broad storage permissions) */}
             <div>
               <input
                 ref={fileInputRef}
@@ -154,7 +156,15 @@ export const MistakeLabView: React.FC<MistakeLabViewProps> = ({
                 capture="environment"
                 onChange={handleFileChange}
                 className="sr-only"
-                id="snap-question-photo"
+                id="snap-question-camera"
+              />
+              <input
+                ref={galleryInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleFileChange}
+                className="sr-only"
+                id="snap-question-gallery"
               />
               {imagePreview ? (
                 <div className="relative rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
@@ -173,15 +183,24 @@ export const MistakeLabView: React.FC<MistakeLabViewProps> = ({
                   </button>
                 </div>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="w-full min-h-[56px] rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-[#0E161A] hover:border-[#0E746D] px-4 py-3 flex items-center justify-center gap-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 transition-colors"
-                >
-                  <Camera className="w-4 h-4 text-[#0E746D] dark:text-[#5EEAD4]" aria-hidden="true" />
-                  <span>拍照或上传题目截图 / 纸质书</span>
-                  <Upload className="w-4 h-4 text-slate-400" aria-hidden="true" />
-                </button>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="min-h-[52px] rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-[#0E161A] hover:border-[#0E746D] px-3 py-2.5 flex items-center justify-center gap-2 text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap"
+                  >
+                    <Camera className="w-4 h-4 text-[#0E746D] dark:text-[#5EEAD4] shrink-0" aria-hidden="true" />
+                    <span>拍照识题</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => galleryInputRef.current?.click()}
+                    className="min-h-[52px] rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-[#0E161A] hover:border-[#0E746D] px-3 py-2.5 flex items-center justify-center gap-2 text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap"
+                  >
+                    <Upload className="w-4 h-4 text-[#0E746D] dark:text-[#5EEAD4] shrink-0" aria-hidden="true" />
+                    <span>相册选图</span>
+                  </button>
+                </div>
               )}
             </div>
 

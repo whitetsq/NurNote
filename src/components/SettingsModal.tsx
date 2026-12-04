@@ -1,8 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  ArrowUpCircle,
+  Bell,
   CheckCircle2,
   Download,
+  Info,
   KeyRound,
   Loader2,
   LogOut,
@@ -12,7 +15,17 @@ import {
 } from 'lucide-react';
 import type { BackupImportResult } from '../hooks/useStudyStore';
 import { apiFetch } from '../utils/apiClient';
+import {
+  clearSkippedApkVersion,
+  compareVersions,
+  type ReleaseCheckInfo,
+} from '../utils/appUpdate';
 import { clearAccessSession, setAccessSession } from '../utils/authSession';
+import {
+  getNotificationPermissionStatus,
+  requestNotificationPermissionOnDemand,
+  type NotificationPermStatus,
+} from '../utils/nativeBridge';
 
 export interface AuthStatusPayload {
   authEnabled: boolean;
@@ -28,17 +41,23 @@ export interface AuthStatusPayload {
 }
 
 interface SettingsModalProps {
+  currentVersion: string;
   onClose: () => void;
   onExportBackup: () => string;
   onImportBackup: (rawText: string) => BackupImportResult;
   onAuthChanged?: (status: AuthStatusPayload) => void;
+  onOpenPermissionGuide?: () => void;
+  onFoundUpdate?: (release: ReleaseCheckInfo) => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
+  currentVersion,
   onClose,
   onExportBackup,
   onImportBackup,
   onAuthChanged,
+  onOpenPermissionGuide,
+  onFoundUpdate,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [status, setStatus] = useState<AuthStatusPayload | null>(null);
@@ -52,6 +71,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [diagResult, setDiagResult] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const [backupMsg, setBackupMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  // On-demand notification permission & manual APK update check state
+  const [notifStatus, setNotifStatus] = useState<NotificationPermStatus>(() =>
+    getNotificationPermissionStatus()
+  );
+  const [requestingNotif, setRequestingNotif] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateMsg, setUpdateMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const fetchAuthStatus = async () => {
     setLoadingStatus(true);
@@ -179,14 +206,53 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     reader.readAsText(file);
   };
 
+  const handleEnableNotification = async () => {
+    setRequestingNotif(true);
+    try {
+      const next = await requestNotificationPermissionOnDemand();
+      setNotifStatus(next);
+    } finally {
+      setRequestingNotif(false);
+    }
+  };
+
+  const handleManualUpdateCheck = async () => {
+    setUpdateMsg(null);
+    setCheckingUpdate(true);
+    try {
+      const res = await apiFetch('/api/app/latest-release');
+      const data = (await res.json()) as ReleaseCheckInfo & { error?: string };
+      if (!res.ok || !data.ok || !data.latestVersion) {
+        setUpdateMsg({
+          type: 'err',
+          text: data.error || '暂时无法连接到更新服务，请稍后再试。',
+        });
+        return;
+      }
+      if (compareVersions(currentVersion, data.latestVersion) === 1) {
+        clearSkippedApkVersion();
+        onFoundUpdate?.(data);
+      } else {
+        setUpdateMsg({
+          type: 'ok',
+          text: `当前已是最新正式版（v${currentVersion.replace(/^v/i, '')}）。`,
+        });
+      }
+    } catch {
+      setUpdateMsg({ type: 'err', text: '网络不可用，无法检查更新。' });
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-modal-title"
-      className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 modal-safe-backdrop"
     >
-      <div className="w-full sm:max-w-lg max-h-[88vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#131C21] border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-6 shadow-xl">
+      <div className="w-full sm:max-w-lg max-h-[88vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#131C21] border border-slate-200 dark:border-slate-800 p-5 sm:p-6 sheet-safe-bottom sm:pb-6 space-y-6 shadow-xl">
         {/* Header */}
         <div className="flex items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
           <div className="flex items-center gap-2">
@@ -385,6 +451,90 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               }`}
             >
               {backupMsg.text}
+            </p>
+          )}
+        </section>
+
+        {/* Section 3: Permission Guide, On-Demand Notifications & APK Update Check */}
+        <section className="pt-5 border-t border-slate-100 dark:border-slate-800 space-y-3">
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            权限说明与版本更新
+          </h3>
+
+          {/* Permission guide & on-demand notification permission */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              相机、系统选图与通知用途说明
+            </span>
+            {onOpenPermissionGuide && (
+              <button
+                type="button"
+                onClick={onOpenPermissionGuide}
+                className="min-h-[40px] px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-[#0E746D] hover:text-[#0E746D] dark:hover:text-[#5EEAD4] inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <Info className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>查看权限说明</span>
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              复习提醒通知（按需开启）
+            </span>
+            {notifStatus === 'granted' ? (
+              <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>已开启</span>
+              </span>
+            ) : notifStatus === 'denied' ? (
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                已在系统关闭（可前往系统设置开启）
+              </span>
+            ) : notifStatus === 'unsupported' ? (
+              <span className="text-xs text-slate-400">当前环境暂不支持</span>
+            ) : (
+              <button
+                type="button"
+                onClick={handleEnableNotification}
+                disabled={requestingNotif}
+                className="min-h-[40px] px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-[#0E746D] hover:text-[#0E746D] dark:hover:text-[#5EEAD4] disabled:opacity-60 inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <Bell className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{requestingNotif ? '申请中...' : '开启提醒通知'}</span>
+              </button>
+            )}
+          </div>
+
+          {/* Version & Manual Release Update Check */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              当前版本 <strong className="font-mono-num text-slate-800 dark:text-slate-200">v{currentVersion.replace(/^v/i, '')}</strong>
+            </span>
+            <button
+              type="button"
+              onClick={handleManualUpdateCheck}
+              disabled={checkingUpdate}
+              className="min-h-[40px] px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-[#0E746D] hover:text-[#0E746D] dark:hover:text-[#5EEAD4] disabled:opacity-60 inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              {checkingUpdate ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <ArrowUpCircle className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              <span>{checkingUpdate ? '正在检查...' : '检查新版本'}</span>
+            </button>
+          </div>
+          {updateMsg && (
+            <p
+              role={updateMsg.type === 'err' ? 'alert' : 'status'}
+              className={`text-xs font-medium ${
+                updateMsg.type === 'err'
+                  ? 'text-amber-700 dark:text-amber-400'
+                  : 'text-emerald-700 dark:text-emerald-400'
+              }`}
+            >
+              {updateMsg.text}
             </p>
           )}
         </section>

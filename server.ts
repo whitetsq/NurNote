@@ -389,6 +389,86 @@ async function startServer() {
     });
   });
 
+  // Public cached latest official GitHub Release check for Android APK updates (non-blocking, 10m cache)
+  let releaseCache: { fetchedAt: number; payload: Record<string, unknown> } | null = null;
+  app.get('/api/app/latest-release', async (_req, res) => {
+    const now = Date.now();
+    if (releaseCache && now - releaseCache.fetchedAt < 10 * 60 * 1000) {
+      return res.json(releaseCache.payload);
+    }
+
+    const repoRaw = (process.env.GITHUB_RELEASE_REPO || 'whitetsq/NurNote').trim();
+    const repo = /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(repoRaw) ? repoRaw : 'whitetsq/NurNote';
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+
+    try {
+      const ghRes = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
+        headers: {
+          Accept: 'application/vnd.github+json',
+          'User-Agent': 'NurNote-App-Update-Checker',
+        },
+        signal: controller.signal,
+      });
+
+      if (!ghRes.ok) {
+        return res.json({
+          ok: false,
+          error: '暂时无法获取最新版本信息',
+        });
+      }
+
+      const data = (await ghRes.json()) as {
+        tag_name?: string;
+        body?: string;
+        html_url?: string;
+        published_at?: string;
+        draft?: boolean;
+        prerelease?: boolean;
+        assets?: Array<{ name?: string; browser_download_url?: string }>;
+      };
+
+      if (data.draft || data.prerelease || !data.tag_name) {
+        return res.json({ ok: false, error: '暂无可升级的正式版本' });
+      }
+
+      const tagName = String(data.tag_name).trim();
+      const latestVersion = tagName.replace(/^v/i, '').split('-')[0];
+      const safeReleaseUrl =
+        typeof data.html_url === 'string' && data.html_url.startsWith('https://github.com/')
+          ? data.html_url
+          : `https://github.com/${repo}/releases/latest`;
+      const apkAsset = Array.isArray(data.assets)
+        ? data.assets.find(
+            (a) =>
+              typeof a.name === 'string' &&
+              a.name.endsWith('.apk') &&
+              typeof a.browser_download_url === 'string' &&
+              a.browser_download_url.startsWith('https://github.com/')
+          )
+        : undefined;
+
+      const payload = {
+        ok: true,
+        tagName,
+        latestVersion,
+        releaseNotes: typeof data.body === 'string' ? data.body.trim().slice(0, 1200) : '',
+        releaseUrl: safeReleaseUrl,
+        apkDownloadUrl: apkAsset?.browser_download_url ?? safeReleaseUrl,
+        publishedAt: data.published_at ?? undefined,
+      };
+      releaseCache = { fetchedAt: now, payload };
+      return res.json(payload);
+    } catch {
+      return res.json({
+        ok: false,
+        error: '检查更新超时或网络不可用',
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
   // Auth status endpoint (safe public check)
   app.get('/api/auth/status', (req, res) => {
     const cfg = getAuthConfig();
