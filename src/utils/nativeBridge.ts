@@ -57,7 +57,7 @@ export function getCurrentAppVersion(): string {
     typeof import.meta !== 'undefined' && import.meta.env
       ? (import.meta.env.VITE_APP_VERSION as string | undefined)
       : undefined;
-  return (envVer && envVer.trim()) || '1.0.2';
+  return (envVer && envVer.trim()) || '2.0.0';
 }
 
 export function applyNativeSafeAreaInsets(insets: Partial<SafeAreaInsets>): void {

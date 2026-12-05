@@ -24,7 +24,8 @@ import type {
 import { computeSubjectMastery, getDueCards } from '../utils/fsrsEngine';
 import {
   MICRO_SESSION_PRESETS,
-  searchKnowledgeEntries,
+  searchAllStudyItems,
+  type UnifiedSearchHit,
 } from '../utils/knowledgeSearch';
 import { EXAM_TRACKS, getDaysUntilExam } from '../utils/studyStats';
 
@@ -40,9 +41,10 @@ interface TodayViewProps {
   onExamDateChange: (date: string) => void;
   onStartTimedSession: (minutes: MicroSessionMinutes) => void;
   onResumeActiveSession: () => void;
-  onStartDueReview: (subject?: NursingSubject) => void;
+  onStartDueReview: (subject?: NursingSubject, deckMode?: 'due' | 'all') => void;
   onOpenKnowledgeEntry: (entryId: string) => void;
   onSearchKnowledge: (query: string) => void;
+  onOpenFlashcardSearch?: (query: string) => void;
   onOpenStarredKnowledge: () => void;
   onNavigatePractice: (subTab: 'mistakes' | 'cases' | 'audio') => void;
   onNavigateTab: (tab: AppTab) => void;
@@ -61,12 +63,14 @@ export const TodayView: React.FC<TodayViewProps> = ({
   onStartDueReview,
   onOpenKnowledgeEntry,
   onSearchKnowledge,
+  onOpenFlashcardSearch,
   onOpenStarredKnowledge,
   onNavigatePractice,
   onNavigateTab,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [editingDate, setEditingDate] = useState(false);
+  const [pendingSessionMin, setPendingSessionMin] = useState<MicroSessionMinutes | null>(null);
 
   const now = new Date();
   const dueTotal = getDueCards(cards, now).length;
@@ -77,8 +81,17 @@ export const TodayView: React.FC<TodayViewProps> = ({
 
   const liveSearchHits = useMemo(() => {
     if (!searchQuery.trim()) return [];
-    return searchKnowledgeEntries(knowledgeEntries, searchQuery).slice(0, 5);
-  }, [knowledgeEntries, searchQuery]);
+    return searchAllStudyItems(knowledgeEntries, cards, mistakes, searchQuery, 6);
+  }, [knowledgeEntries, cards, mistakes, searchQuery]);
+
+  const hasStudiedHistory = useMemo(
+    () =>
+      Boolean(
+        profile.lastStudiedEntryId &&
+          knowledgeEntries.some((e) => e.id === profile.lastStudiedEntryId)
+      ),
+    [knowledgeEntries, profile.lastStudiedEntryId]
+  );
 
   const lastEntry = useMemo(() => {
     if (!profile.lastStudiedEntryId) return knowledgeEntries[0] ?? null;
@@ -113,17 +126,12 @@ export const TodayView: React.FC<TodayViewProps> = ({
     <div className="space-y-6">
       {/* Calm Header + Instant Global Dictionary Search */}
       <section className="space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-2">
-          <div>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              护小记 · 初级护师随身记忆助手
-            </p>
-            <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50 text-balance">
-              今天也轻松记住一点
-            </h1>
-          </div>
+        <div className="flex items-baseline justify-between gap-3">
+          <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
+            今日
+          </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-            今日已记 <strong className="font-mono-num text-slate-800 dark:text-slate-200">{daily.cardsReviewed}</strong> 张 · 词典收录 <strong className="font-mono-num text-slate-800 dark:text-slate-200">{knowledgeEntries.length}</strong> 条
+            已复习 <strong className="font-mono-num text-slate-800 dark:text-slate-200">{daily.cardsReviewed}</strong> · 词典 <strong className="font-mono-num text-slate-800 dark:text-slate-200">{knowledgeEntries.length}</strong> 条
           </p>
         </div>
 
@@ -157,7 +165,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
             )}
           </form>
 
-          {/* Live Instant Search Dropdown */}
+          {/* Live Instant Unified Search Dropdown (词典 / 记忆卡 / 错题) */}
           {searchQuery.trim() && (
             <div
               role="region"
@@ -166,29 +174,49 @@ export const TodayView: React.FC<TodayViewProps> = ({
             >
               {liveSearchHits.length > 0 ? (
                 <>
-                  {liveSearchHits.map(({ entry }) => (
-                    <button
-                      key={entry.id}
-                      type="button"
-                      onClick={() => {
-                        setSearchQuery('');
-                        onOpenKnowledgeEntry(entry.id);
-                      }}
-                      className="w-full text-left px-4 py-3 hover:bg-[#F4F9F8] dark:hover:bg-[#162629] transition-colors flex items-center justify-between gap-3"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                          {entry.title}
-                        </p>
-                        <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 line-clamp-1">
-                          {entry.summary}
-                        </p>
-                      </div>
-                      <span className="text-[11px] text-[#0E746D] dark:text-[#5EEAD4] whitespace-nowrap shrink-0">
-                        {entry.subject}
-                      </span>
-                    </button>
-                  ))}
+                  {liveSearchHits.map((hit: UnifiedSearchHit) => {
+                    const kindLabel =
+                      hit.kind === 'entry' ? '词典' : hit.kind === 'card' ? '记忆卡' : '错题';
+                    const handleHitClick = () => {
+                      const q = searchQuery.trim();
+                      setSearchQuery('');
+                      if (hit.kind === 'entry') {
+                        onOpenKnowledgeEntry(hit.id);
+                      } else if (hit.kind === 'card') {
+                        if (onOpenFlashcardSearch) {
+                          onOpenFlashcardSearch(q);
+                        } else {
+                          onStartDueReview(hit.subject, 'all');
+                        }
+                      } else {
+                        onNavigatePractice('mistakes');
+                      }
+                    };
+                    return (
+                      <button
+                        key={`${hit.kind}-${hit.id}`}
+                        type="button"
+                        onClick={handleHitClick}
+                        className="w-full text-left px-4 py-3 hover:bg-[#F4F9F8] dark:hover:bg-[#162629] transition-colors flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            {hit.title}
+                          </p>
+                          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 line-clamp-1">
+                            {hit.subtitle}
+                          </p>
+                        </div>
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+                          <span className="font-medium text-[#0E746D] dark:text-[#5EEAD4]">
+                            {kindLabel}
+                          </span>
+                          <span className="mx-1">·</span>
+                          <span>{hit.subject}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
                   <button
                     type="button"
                     onClick={() => onSearchKnowledge(searchQuery.trim())}
@@ -200,7 +228,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
               ) : (
                 <div className="px-4 py-4 flex items-center justify-between gap-3 text-xs">
                   <span className="text-slate-500 dark:text-slate-400">
-                    词典暂未收录「{searchQuery.trim()}」
+                    词典、记忆卡与错题均未匹配「{searchQuery.trim()}」
                   </span>
                   <button
                     type="button"
@@ -222,19 +250,16 @@ export const TodayView: React.FC<TodayViewProps> = ({
         <div className="lg:col-span-7 rounded-3xl bg-white dark:bg-[#131C21] border border-slate-200/80 dark:border-slate-800 p-6 flex flex-col justify-between">
           <div>
             <p className="text-xs font-medium text-[#0E746D] dark:text-[#5EEAD4]">
-              {remainingSessionCards > 0 ? '上次未完成的碎片复习' : '今天的记忆任务'}
+              {remainingSessionCards > 0 ? '未完成复习' : '待复习'}
             </p>
             {remainingSessionCards > 0 && activeSession ? (
               <>
                 <h2 className="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
-                  还有 <span className="font-mono-num">{remainingSessionCards}</span> 张记忆卡待续
+                  剩余 <span className="font-mono-num">{remainingSessionCards}</span> 张
                 </h2>
-                <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
-                  {activeSession.durationMin} 分钟碎片复习已自动保存进度 · 已完成{' '}
-                  <span className="font-mono-num">
-                    {activeSession.completedIds.length}/{activeSession.cardIds.length}
-                  </span>{' '}
-                  张
+                <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                  {activeSession.durationMin} 分钟模式 · 已完成 {activeSession.completedIds.length}/
+                  {activeSession.cardIds.length}
                 </p>
               </>
             ) : (
@@ -242,16 +267,16 @@ export const TodayView: React.FC<TodayViewProps> = ({
                 <h2 className="mt-2 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
                   {dueTotal > 0 ? (
                     <>
-                      <span className="font-mono-num">{dueTotal}</span> 张待复习的记忆卡
+                      <span className="font-mono-num">{dueTotal}</span> 张到期
                     </>
                   ) : (
-                    '今日到期卡片已全部复习完'
+                    '今日到期已完成'
                   )}
                 </h2>
-                <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
+                <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                   {dueTotal > 0
-                    ? '按记忆曲线自动排好顺序 · 随时可暂停，下次回来接着背'
-                    : '做得很好！随时可以挑 1 分钟巩固几张高频口诀，或查一条新知识点。'}
+                    ? `共 ${cards.length} 张记忆卡 · FSRS 间隔排序`
+                    : `今日已复习 ${daily.cardsReviewed} 张`}
                 </p>
               </>
             )}
@@ -265,15 +290,15 @@ export const TodayView: React.FC<TodayViewProps> = ({
                 className="min-h-[48px] px-6 py-2.5 rounded-2xl bg-[#0E746D] text-white text-sm font-semibold hover:bg-[#0B5E58] transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap"
               >
                 <Play className="w-4 h-4 fill-current" aria-hidden="true" />
-                <span>继续上次复习</span>
+                <span>继续复习</span>
               </button>
             ) : (
               <button
                 type="button"
-                onClick={() => onStartDueReview()}
+                onClick={() => onStartDueReview(undefined, dueTotal > 0 ? 'due' : 'all')}
                 className="min-h-[48px] px-6 py-2.5 rounded-2xl bg-[#0E746D] text-white text-sm font-semibold hover:bg-[#0B5E58] transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap"
               >
-                <span>{dueTotal > 0 ? '开始复习' : '自由巩固记忆卡'}</span>
+                <span>{dueTotal > 0 ? '开始复习' : '自由复习'}</span>
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />
               </button>
             )}
@@ -282,21 +307,21 @@ export const TodayView: React.FC<TodayViewProps> = ({
               onClick={() => onNavigateTab('knowledge')}
               className="min-h-[48px] px-4 py-2.5 rounded-2xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-sm font-medium hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
             >
-              翻翻知识词典
+              查词典
             </button>
           </div>
         </div>
 
-        {/* Right: "现在有多少时间？" Micro-Session Picker */}
+        {/* Right: Timed Micro-Session Picker */}
         <div className="lg:col-span-5 rounded-3xl bg-[#EEF5F4] dark:bg-[#132226] border border-[#D4E6E3] dark:border-[#1E353A] p-5 sm:p-6 flex flex-col justify-between">
-          <div>
+          <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 text-xs font-semibold text-[#0E746D] dark:text-[#5EEAD4]">
               <Clock className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>现在有多少时间？</span>
+              <span>定时复习</span>
             </div>
-            <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
-              等公交、交班间隙、睡前几分钟，选一档立刻开始，中断自动保留进度。
-            </p>
+            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              中断自动保存
+            </span>
           </div>
 
           <div className="mt-4 grid grid-cols-3 gap-2.5">
@@ -304,23 +329,63 @@ export const TodayView: React.FC<TodayViewProps> = ({
               <button
                 key={preset.minutes}
                 type="button"
-                onClick={() => onStartTimedSession(preset.minutes)}
-                className="min-h-[86px] rounded-2xl bg-white dark:bg-[#131C21] border border-transparent hover:border-[#0E746D] dark:hover:border-[#5EEAD4] p-3 text-left flex flex-col justify-between transition-colors shadow-2xs"
+                onClick={() => {
+                  if (remainingSessionCards > 0) {
+                    setPendingSessionMin(preset.minutes);
+                  } else {
+                    onStartTimedSession(preset.minutes);
+                  }
+                }}
+                className={`min-h-[86px] rounded-2xl bg-white dark:bg-[#131C21] border p-3 text-left flex flex-col justify-between transition-colors shadow-2xs ${
+                  pendingSessionMin === preset.minutes
+                    ? 'border-[#0E746D] dark:border-[#5EEAD4]'
+                    : 'border-transparent hover:border-[#0E746D] dark:hover:border-[#5EEAD4]'
+                }`}
               >
-                <span className="font-mono-num text-base font-bold text-slate-900 dark:text-slate-50">
+                <span className="font-mono-num text-sm sm:text-base font-bold text-slate-900 dark:text-slate-50">
                   {preset.label}
                 </span>
-                <div>
-                  <p className="text-xs font-medium text-[#0E746D] dark:text-[#5EEAD4]">
-                    {preset.subtitle}
-                  </p>
-                  <p className="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500 tabular-nums">
-                    约 {preset.cardLimit} 张
-                  </p>
-                </div>
+                <p className="text-xs font-medium text-[#0E746D] dark:text-[#5EEAD4] tabular-nums">
+                  {preset.subtitle}
+                </p>
               </button>
             ))}
           </div>
+
+          {pendingSessionMin !== null && remainingSessionCards > 0 && (
+            <div
+              role="region"
+              aria-label="替换未完成定时复习确认"
+              className="mt-3 rounded-xl bg-white dark:bg-[#131C21] border border-amber-300/80 dark:border-amber-800/70 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+            >
+              <span className="text-slate-700 dark:text-slate-200">
+                当前还有 {remainingSessionCards} 张未完成，是否替换为约 {pendingSessionMin} 分钟？
+              </span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingSessionMin(null);
+                    onResumeActiveSession();
+                  }}
+                  className="min-h-[34px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-medium whitespace-nowrap"
+                >
+                  继续原进度
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = pendingSessionMin;
+                    setPendingSessionMin(null);
+                    onStartTimedSession(target);
+                  }}
+                  className="min-h-[34px] px-2.5 rounded-lg bg-[#0E746D] text-white font-semibold whitespace-nowrap"
+                >
+                  替换新建
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </section>
 
@@ -330,12 +395,12 @@ export const TodayView: React.FC<TodayViewProps> = ({
         <div className="lg:col-span-7 rounded-2xl bg-white dark:bg-[#131C21] border border-slate-200/80 dark:border-slate-800 p-5 flex flex-col justify-between gap-4">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5">
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0">
-              继续上次学习
+              {hasStudiedHistory ? '最近查看' : '推荐知识点'}
             </h2>
             <span className="text-xs text-slate-400 dark:text-slate-500 inline-flex items-center gap-1 min-w-0">
               <GraduationCap className="w-3.5 h-3.5 text-[#0E746D] dark:text-[#5EEAD4] shrink-0" aria-hidden="true" />
               <span className="truncate">
-                跟学：{profile.currentCourseSubject ?? '基础知识'} ·{' '}
+                {profile.currentCourseSubject ?? '基础知识'} ·{' '}
                 {profile.currentCourseChapter ?? '循环系统'}
               </span>
             </span>
@@ -359,7 +424,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
                 </p>
               </div>
               <span className="min-h-[38px] px-3 rounded-xl bg-white dark:bg-[#131C21] text-xs font-semibold text-[#0E746D] dark:text-[#5EEAD4] inline-flex items-center gap-1 shrink-0 whitespace-nowrap">
-                <span>接着看</span>
+                <span>打开</span>
                 <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
               </span>
             </button>
@@ -377,7 +442,9 @@ export const TodayView: React.FC<TodayViewProps> = ({
                 <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
                   知识词典
                 </p>
-                <p className="text-[11px] text-slate-400 truncate">随手秒查</p>
+                <p className="text-[11px] text-slate-400 truncate tabular-nums">
+                  {knowledgeEntries.length} 条
+                </p>
               </div>
             </button>
 
@@ -391,8 +458,8 @@ export const TodayView: React.FC<TodayViewProps> = ({
                 <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
                   拍题拆解
                 </p>
-                <p className="text-[11px] text-slate-400 truncate">
-                  {mistakes.filter((m) => !m.mastered).length} 道待补
+                <p className="text-[11px] text-slate-400 truncate tabular-nums">
+                  {mistakes.filter((m) => !m.mastered).length} 道错题
                 </p>
               </div>
             </button>
@@ -405,10 +472,10 @@ export const TodayView: React.FC<TodayViewProps> = ({
               <Bookmark className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                  我的收藏
+                  收藏
                 </p>
                 <p className="text-[11px] text-slate-400 truncate tabular-nums">
-                  {starredTotal} 条重点
+                  {starredTotal} 条
                 </p>
               </div>
             </button>

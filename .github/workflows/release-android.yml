@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: '版本号（例如 v1.0.2）'
+        description: '版本号（例如 v2.0.0）'
         required: false
-        default: 'v1.0.2'
+        default: 'v2.0.0'
       api_base_url:
         description: '后端服务 HTTPS 地址（留空则使用仓库 Secret VITE_API_BASE_URL）'
         required: false
@@ -48,7 +48,7 @@ jobs:
             RAW_TAG="${GITHUB_REF_NAME}"
             IS_TAG_RELEASE="true"
           else
-            RAW_TAG="${INPUT_VERSION:-v1.0.2}"
+            RAW_TAG="${INPUT_VERSION:-v2.0.0}"
             IS_TAG_RELEASE="false"
           fi
           CLEAN_VER="${RAW_TAG#v}"

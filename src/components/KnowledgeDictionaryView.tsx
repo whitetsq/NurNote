@@ -15,9 +15,12 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import { detectPatientPrivacyRisk } from '../schemas/aiSchemas';
 import {
   NURSING_SUBJECTS,
   type CardKind,
+  type ComparisonRow,
+  type KnowledgeComparison,
   type KnowledgeEntry,
   type NursingSubject,
   type StudyFlashcard,
@@ -26,8 +29,15 @@ import { apiFetch } from '../utils/apiClient';
 import {
   CARD_KIND_LABELS,
   findDuplicateCardForEntry,
+  normalizeComparisonToPair,
   searchKnowledgeEntries,
 } from '../utils/knowledgeSearch';
+
+interface EditableComparisonDraft {
+  titleA: string;
+  titleB: string;
+  rowsText: string;
+}
 
 interface DraftedEntryPayload {
   title: string;
@@ -36,9 +46,23 @@ interface DraftedEntryPayload {
   chapter: string;
   summary: string;
   keyPoints: string[];
+  clinicalUpdate?: string;
   mnemonic: string;
-  comparisons: Array<{ versus: string; distinction: string }>;
+  comparisons: KnowledgeComparison[];
   suggestedCloze?: string;
+}
+
+interface EditableDraftState {
+  title: string;
+  aliasesText: string;
+  subject: NursingSubject;
+  chapter: string;
+  summary: string;
+  keyPointsText: string;
+  clinicalUpdate: string;
+  mnemonic: string;
+  suggestedCloze: string;
+  comparisons: EditableComparisonDraft[];
 }
 
 interface KnowledgeDictionaryViewProps {
@@ -52,9 +76,23 @@ interface KnowledgeDictionaryViewProps {
   onUpdateCourseProgress: (subject: NursingSubject, chapter: string) => void;
   onSelectEntry?: (entryId: string) => void;
   onToggleStar: (entryId: string) => void;
+  onVerifyEntry?: (entryId: string) => void;
   onUpdateEntry: (
     entryId: string,
-    patch: Partial<Pick<KnowledgeEntry, 'title' | 'summary' | 'keyPoints' | 'mnemonic'>>
+    patch: Partial<
+      Pick<
+        KnowledgeEntry,
+        | 'title'
+        | 'aliases'
+        | 'summary'
+        | 'keyPoints'
+        | 'mnemonic'
+        | 'clinicalUpdate'
+        | 'suggestedCloze'
+        | 'comparisons'
+        | 'sourceRefs'
+      >
+    >
   ) => void;
   onAddEntry: (
     draft: Omit<KnowledgeEntry, 'id' | 'createdAt' | 'relatedEntryIds'>
@@ -69,13 +107,75 @@ interface KnowledgeDictionaryViewProps {
 
 const HOT_QUERIES = ['洋地黄', 'COPD', '低钾', '硫酸镁', '产后出血', '输血', 'DKA'];
 
+function formatComparisonRows(rows: ComparisonRow[]): string {
+  return rows.map((r) => `${r.aspect} | ${r.a} | ${r.b}`).join('\n');
+}
+
+function parseComparisonRows(text: string): ComparisonRow[] {
+  return text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const parts = line.split(/[|｜]/).map((s) => s.trim());
+      if (parts.length >= 3) {
+        return {
+          aspect: parts[0] || '要点',
+          a: parts[1] || '—',
+          b: parts.slice(2).join('｜') || '—',
+        };
+      }
+      if (parts.length === 2) {
+        return { aspect: '区别', a: parts[0] || '—', b: parts[1] || '—' };
+      }
+      return { aspect: '鉴别', a: parts[0], b: '注意对照区别' };
+    });
+}
+
+function toEditableComparisons(
+  entryTitle: string,
+  comparisons: KnowledgeComparison[]
+): EditableComparisonDraft[] {
+  return comparisons.map((comp) => {
+    const pair = normalizeComparisonToPair(comp, entryTitle);
+    return {
+      titleA: pair.titleA,
+      titleB: pair.titleB,
+      rowsText: formatComparisonRows(pair.rows),
+    };
+  });
+}
+
+function fromEditableComparisons(drafts: EditableComparisonDraft[]): KnowledgeComparison[] {
+  const result: KnowledgeComparison[] = [];
+  for (const d of drafts) {
+    const titleA = d.titleA.trim();
+    const titleB = d.titleB.trim();
+    const rows = parseComparisonRows(d.rowsText);
+    if (!titleA && !titleB && rows.length === 0) continue;
+    result.push({
+      titleA: titleA || '项目 A',
+      titleB: titleB || '项目 B',
+      rows: rows.length > 0 ? rows : [{ aspect: '鉴别要点', a: '见详情', b: '注意区分' }],
+    });
+  }
+  return result;
+}
+
+function parseAliases(text: string): string[] {
+  return text
+    .split(/[,，/／、\n]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 function getVerificationText(status: KnowledgeEntry['verificationStatus']): {
   label: string;
   warn: boolean;
 } {
-  if (status === 'ai-unverified') return { label: 'AI 整理 · 待核对', warn: true };
+  if (status === 'ai-unverified') return { label: 'AI草稿 · 待核对', warn: true };
   if (status === 'user-verified') return { label: '本人已核对', warn: false };
-  return { label: '教材核对词条', warn: false };
+  return { label: '内置参考', warn: false };
 }
 
 export const KnowledgeDictionaryView: React.FC<KnowledgeDictionaryViewProps> = ({
@@ -89,6 +189,7 @@ export const KnowledgeDictionaryView: React.FC<KnowledgeDictionaryViewProps> = (
   onUpdateCourseProgress,
   onSelectEntry,
   onToggleStar,
+  onVerifyEntry,
   onUpdateEntry,
   onAddEntry,
   onAddCardFromEntry,
@@ -107,24 +208,30 @@ export const KnowledgeDictionaryView: React.FC<KnowledgeDictionaryViewProps> = (
     isDuplicate: boolean;
   } | null>(null);
 
-  // Inline entry editing state
+  // Full inline entry editing state
   const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editAliasesText, setEditAliasesText] = useState('');
   const [editSummary, setEditSummary] = useState('');
   const [editPointsText, setEditPointsText] = useState('');
+  const [editClinicalUpdate, setEditClinicalUpdate] = useState('');
   const [editMnemonic, setEditMnemonic] = useState('');
+  const [editSuggestedCloze, setEditSuggestedCloze] = useState('');
+  const [editSourceRefsText, setEditSourceRefsText] = useState('');
+  const [editComparisons, setEditComparisons] = useState<EditableComparisonDraft[]>([]);
 
-  // Lightweight Course Companion state (陶老师跟学章节)
+  // Lightweight Course Companion state (网课跟学章节)
   const [editingCourse, setEditingCourse] = useState(false);
   const [courseSubjectInput, setCourseSubjectInput] = useState<NursingSubject>(currentCourseSubject);
   const [courseChapterInput, setCourseChapterInput] = useState(currentCourseChapter);
 
-  // Course Note -> AI Draft Knowledge Entry Modal
+  // Course Note -> AI Draft Knowledge Entry Modal (Full Editable Review Gate)
   const [showDraftModal, setShowDraftModal] = useState(false);
   const [noteInput, setNoteInput] = useState('');
   const [draftLoading, setDraftLoading] = useState(false);
   const [draftError, setDraftError] = useState('');
   const [needAuthPrompt, setNeedAuthPrompt] = useState(false);
-  const [draftedEntry, setDraftedEntry] = useState<DraftedEntryPayload | null>(null);
+  const [draftEditor, setDraftEditor] = useState<EditableDraftState | null>(null);
   const [alsoCreateCard, setAlsoCreateCard] = useState(true);
 
   useEffect(() => {
@@ -211,21 +318,37 @@ export const KnowledgeDictionaryView: React.FC<KnowledgeDictionaryViewProps> = (
 
   const startEditEntry = (entry: KnowledgeEntry) => {
     setEditingEntryId(entry.id);
+    setEditTitle(entry.title);
+    setEditAliasesText(entry.aliases.join(' / '));
     setEditSummary(entry.summary);
     setEditPointsText(entry.keyPoints.join('\n'));
+    setEditClinicalUpdate(entry.clinicalUpdate ?? '');
     setEditMnemonic(entry.mnemonic);
+    setEditSuggestedCloze(entry.suggestedCloze ?? '');
+    setEditSourceRefsText(entry.sourceRefs.join('\n'));
+    setEditComparisons(toEditableComparisons(entry.title, entry.comparisons));
   };
 
   const saveEditEntry = () => {
-    if (!editingEntryId || !editSummary.trim()) return;
+    if (!editingEntryId || !editTitle.trim() || !editSummary.trim()) return;
     const points = editPointsText
       .split('\n')
       .map((line) => line.trim())
       .filter(Boolean);
+    const refs = editSourceRefsText
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
     onUpdateEntry(editingEntryId, {
+      title: editTitle.trim(),
+      aliases: parseAliases(editAliasesText),
       summary: editSummary.trim(),
       keyPoints: points.length > 0 ? points : [editSummary.trim()],
+      clinicalUpdate: editClinicalUpdate.trim() || undefined,
       mnemonic: editMnemonic.trim() || '结合临床红线与口诀记忆',
+      suggestedCloze: editSuggestedCloze.trim() || undefined,
+      comparisons: fromEditableComparisons(editComparisons),
+      sourceRefs: refs,
     });
     setEditingEntryId(null);
   };
@@ -242,6 +365,11 @@ export const KnowledgeDictionaryView: React.FC<KnowledgeDictionaryViewProps> = (
     setNeedAuthPrompt(false);
     if (noteInput.trim().length < 2) {
       setDraftError('请输入听课时遇到的难记知识点、药物或数字。');
+      return;
+    }
+    const privacyCheck = detectPatientPrivacyRisk(noteInput);
+    if (privacyCheck.hasRisk) {
+      setDraftError(privacyCheck.reason || '检测到疑似真实患者隐私信息，请删除后再提交。');
       return;
     }
 
@@ -263,7 +391,19 @@ export const KnowledgeDictionaryView: React.FC<KnowledgeDictionaryViewProps> = (
         }
         throw new Error(data.error || '整理词条失败，请稍后重试。');
       }
-      setDraftedEntry(data as DraftedEntryPayload);
+      const payload = data as DraftedEntryPayload;
+      setDraftEditor({
+        title: payload.title ?? '',
+        aliasesText: (payload.aliases ?? []).join(' / '),
+        subject: payload.subject ?? currentCourseSubject,
+        chapter: payload.chapter ?? currentCourseChapter,
+        summary: payload.summary ?? '',
+        keyPointsText: (payload.keyPoints ?? []).join('\n'),
+        clinicalUpdate: payload.clinicalUpdate ?? '',
+        mnemonic: payload.mnemonic ?? '',
+        suggestedCloze: payload.suggestedCloze ?? '',
+        comparisons: toEditableComparisons(payload.title ?? '', payload.comparisons ?? []),
+      });
     } catch (err) {
       setDraftError(err instanceof Error ? err.message : '整理失败，请稍后重试。');
     } finally {
@@ -272,26 +412,48 @@ export const KnowledgeDictionaryView: React.FC<KnowledgeDictionaryViewProps> = (
   };
 
   const handleConfirmDraftEntry = () => {
-    if (!draftedEntry) return;
+    if (!draftEditor || !draftEditor.title.trim() || !draftEditor.summary.trim()) {
+      setDraftError('词条标题与一句话理解不能为空。');
+      return;
+    }
+    const keyPoints = draftEditor.keyPointsText
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const comparisons = fromEditableComparisons(draftEditor.comparisons);
+    const suggestedCloze = draftEditor.suggestedCloze.trim() || undefined;
+    const clinicalUpdate = draftEditor.clinicalUpdate.trim() || undefined;
+    const today = new Date().toISOString().slice(0, 10);
+
     const created = onAddEntry({
-      title: draftedEntry.title,
-      aliases: draftedEntry.aliases ?? [],
-      subject: draftedEntry.subject,
-      chapter: draftedEntry.chapter,
-      summary: draftedEntry.summary,
-      keyPoints: draftedEntry.keyPoints,
-      mnemonic: draftedEntry.mnemonic,
-      comparisons: draftedEntry.comparisons ?? [],
-      sourceRefs: [`课程笔记整理 · ${currentCourseChapter}`],
+      title: draftEditor.title.trim(),
+      aliases: parseAliases(draftEditor.aliasesText),
+      subject: draftEditor.subject,
+      chapter: draftEditor.chapter.trim() || currentCourseChapter,
+      summary: draftEditor.summary.trim(),
+      keyPoints: keyPoints.length > 0 ? keyPoints : [draftEditor.summary.trim()],
+      clinicalUpdate,
+      mnemonic: draftEditor.mnemonic.trim() || '结合教材与口诀记忆',
+      comparisons,
+      suggestedCloze,
+      // Honest provenance: never fabricate textbook citations for user course notes
+      originNote: `用户听课笔记 · ${draftEditor.chapter.trim() || currentCourseChapter}`,
+      sourceRefs: [],
       verificationStatus: 'user-verified',
+      reviewedAt: today,
     });
     if (alsoCreateCard) {
-      onAddCardFromEntry(created, draftedEntry.suggestedCloze ? 'cloze' : 'concept');
+      const preferredKind: CardKind = suggestedCloze
+        ? 'cloze'
+        : comparisons.length > 0
+          ? 'comparison'
+          : 'concept';
+      onAddCardFromEntry(created, preferredKind);
     }
     setSelectedId(created.id);
     setMobileShowDetail(true);
     setShowDraftModal(false);
-    setDraftedEntry(null);
+    setDraftEditor(null);
     setNoteInput('');
     setQuery('');
     setSubjectFilter('全部');
@@ -307,14 +469,10 @@ export const KnowledgeDictionaryView: React.FC<KnowledgeDictionaryViewProps> = (
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
           <div>
             <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
-              随身护理知识词典
+              知识词典
             </h1>
-            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              不选科目直接查 · 收录{' '}
-              <span className="font-mono-num font-semibold text-slate-800 dark:text-slate-200">
-                {entries.length}
-              </span>{' '}
-              条高频考点 · 支持缩写、药物、症状与口诀反查
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+              共 {entries.length} 条 · 支持缩写、药物、症状与口诀检索
             </p>
           </div>
 
@@ -324,12 +482,12 @@ export const KnowledgeDictionaryView: React.FC<KnowledgeDictionaryViewProps> = (
               setShowDraftModal(true);
               setDraftError('');
               setNeedAuthPrompt(false);
-              setDraftedEntry(null);
+              setDraftEditor(null);
             }}
             className="min-h-[42px] px-3.5 py-2 rounded-xl bg-[#0E746D] text-white text-xs font-semibold hover:bg-[#0B5E58] transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>整理听课难记点</span>
+            <span>录入词条</span>
           </button>
         </div>
 
@@ -350,7 +508,7 @@ export const KnowledgeDictionaryView: React.FC<KnowledgeDictionaryViewProps> = (
               setQuery(e.target.value);
               setMobileShowDetail(false);
             }}
-            placeholder="直接查知识点、缩写、药物、症状或口诀（如 COPD、洋地黄、呼十六）…"
+            placeholder="搜知识点、缩写、药物、症状或口诀…"
             className="w-full min-h-[46px] pl-10 pr-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F6F8F9] dark:bg-[#0D1418] text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[#0E746D] dark:focus:border-[#5EEAD4]"
           />
           {query && (
@@ -521,22 +679,19 @@ export const KnowledgeDictionaryView: React.FC<KnowledgeDictionaryViewProps> = (
           {matches.length === 0 ? (
             <div className="p-8 text-center space-y-3">
               <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
-                词典里暂未找到「{query}」
-              </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                你可以一键让护小记根据这个知识点整理成结构化词条草稿，核对后收录进词典。
+                未收录「{query}」
               </p>
               <button
                 type="button"
                 onClick={() => {
                   setNoteInput(query);
                   setShowDraftModal(true);
-                  setDraftedEntry(null);
+                  setDraftEditor(null);
                   setDraftError('');
                 }}
                 className="min-h-[42px] px-4 py-2 rounded-xl bg-[#0E746D] text-white text-xs font-semibold hover:bg-[#0B5E58]"
               >
-                用「{query}」整理新词条
+                录入「{query}」
               </button>
             </div>
           ) : (
@@ -613,19 +768,34 @@ export const KnowledgeDictionaryView: React.FC<KnowledgeDictionaryViewProps> = (
               <div>
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                    <p className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                       <span className="font-medium text-[#0E746D] dark:text-[#5EEAD4]">
                         {activeEntry.subject}
                       </span>
-                      <span className="mx-1.5">·</span>
+                      <span>·</span>
                       <span>{activeEntry.chapter}</span>
                       {verification && (
                         <>
-                          <span className="mx-1.5">·</span>
+                          <span>·</span>
                           <span className={verification.warn ? 'text-amber-600 dark:text-amber-400 font-medium' : ''}>
                             {verification.label}
                           </span>
                         </>
+                      )}
+                      {activeEntry.reviewedAt && (
+                        <>
+                          <span>·</span>
+                          <span className="font-mono-num">核对 {activeEntry.reviewedAt}</span>
+                        </>
+                      )}
+                      {activeEntry.verificationStatus === 'ai-unverified' && onVerifyEntry && (
+                        <button
+                          type="button"
+                          onClick={() => onVerifyEntry(activeEntry.id)}
+                          className="ml-1 text-xs font-semibold text-[#0E746D] dark:text-[#5EEAD4] underline underline-offset-2"
+                        >
+                          标为已核对
+                        </button>
                       )}
                     </p>
                     <h2 className="mt-1.5 text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50 text-balance">
@@ -667,8 +837,40 @@ export const KnowledgeDictionaryView: React.FC<KnowledgeDictionaryViewProps> = (
               </div>
 
               {editingEntryId === activeEntry.id ? (
-                /* Inline Correction Editor */
+                /* Full Inline Correction Editor */
                 <div className="rounded-2xl bg-slate-50 dark:bg-[#0D1418] border border-slate-200 dark:border-slate-700 p-4 space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label
+                        htmlFor="edit-entry-title"
+                        className="block text-xs font-medium text-slate-600 dark:text-slate-300"
+                      >
+                        词条标题
+                      </label>
+                      <input
+                        id="edit-entry-title"
+                        type="text"
+                        value={editTitle}
+                        onChange={(e) => setEditTitle(e.target.value)}
+                        className="mt-1 w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C21] px-3 text-sm text-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="edit-entry-aliases"
+                        className="block text-xs font-medium text-slate-600 dark:text-slate-300"
+                      >
+                        别名 / 缩写（斜杠或逗号分隔）
+                      </label>
+                      <input
+                        id="edit-entry-aliases"
+                        type="text"
+                        value={editAliasesText}
+                        onChange={(e) => setEditAliasesText(e.target.value)}
+                        className="mt-1 w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C21] px-3 text-sm text-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                  </div>
                   <div>
                     <label
                       htmlFor="edit-entry-summary"
@@ -701,6 +903,21 @@ export const KnowledgeDictionaryView: React.FC<KnowledgeDictionaryViewProps> = (
                   </div>
                   <div>
                     <label
+                      htmlFor="edit-entry-clinical"
+                      className="block text-xs font-medium text-slate-600 dark:text-slate-300"
+                    >
+                      临床更新提醒（选填，区分教材口径与现行临床指南）
+                    </label>
+                    <textarea
+                      id="edit-entry-clinical"
+                      rows={2}
+                      value={editClinicalUpdate}
+                      onChange={(e) => setEditClinicalUpdate(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C21] p-2.5 text-sm text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+                  <div>
+                    <label
                       htmlFor="edit-entry-mnemonic"
                       className="block text-xs font-medium text-slate-600 dark:text-slate-300"
                     >
@@ -711,10 +928,123 @@ export const KnowledgeDictionaryView: React.FC<KnowledgeDictionaryViewProps> = (
                       type="text"
                       value={editMnemonic}
                       onChange={(e) => setEditMnemonic(e.target.value)}
-                      className="mt-1 w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C21] px-3 text-sm text-slate-900 dark:text-slate-100"
+                      className="mt-1 w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C21] px-3 text-sm text-slate-900 dark:text-slate-100"
                     />
                   </div>
-                  <div className="flex items-center justify-end gap-2">
+                  <div>
+                    <label
+                      htmlFor="edit-entry-cloze"
+                      className="block text-xs font-medium text-slate-600 dark:text-slate-300"
+                    >
+                      填空题模板（选填，用 {'{{答案}}'} 标记挖空）
+                    </label>
+                    <input
+                      id="edit-entry-cloze"
+                      type="text"
+                      value={editSuggestedCloze}
+                      onChange={(e) => setEditSuggestedCloze(e.target.value)}
+                      placeholder="例如：洋地黄用药前脉率 < {{60}} 次/分应停药"
+                      className="mt-1 w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C21] px-3 text-sm text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+
+                  {/* Structured Comparisons Editor */}
+                  <div className="space-y-2 pt-1">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                        容易混淆对比表（每行格式：对比项 | A特点 | B特点）
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditComparisons((prev) => [
+                            ...prev,
+                            { titleA: editTitle || '项目 A', titleB: '', rowsText: '' },
+                          ])
+                        }
+                        className="text-xs font-semibold text-[#0E746D] dark:text-[#5EEAD4]"
+                      >
+                        + 添加对比组
+                      </button>
+                    </div>
+                    {editComparisons.map((comp, idx) => (
+                      <div
+                        key={idx}
+                        className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C21] p-3 space-y-2"
+                      >
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={comp.titleA}
+                            onChange={(e) =>
+                              setEditComparisons((prev) =>
+                                prev.map((item, i) =>
+                                  i === idx ? { ...item, titleA: e.target.value } : item
+                                )
+                              )
+                            }
+                            placeholder="对比项 A"
+                            className="flex-1 min-h-[36px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1418] px-2.5 text-xs text-slate-900 dark:text-slate-100"
+                          />
+                          <span className="text-xs text-slate-400">vs</span>
+                          <input
+                            type="text"
+                            value={comp.titleB}
+                            onChange={(e) =>
+                              setEditComparisons((prev) =>
+                                prev.map((item, i) =>
+                                  i === idx ? { ...item, titleB: e.target.value } : item
+                                )
+                              )
+                            }
+                            placeholder="对比项 B"
+                            className="flex-1 min-h-[36px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1418] px-2.5 text-xs text-slate-900 dark:text-slate-100"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditComparisons((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            aria-label="删除此对比组"
+                            className="min-h-[34px] min-w-[34px] flex items-center justify-center text-slate-400 hover:text-rose-600"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
+                        <textarea
+                          rows={2}
+                          value={comp.rowsText}
+                          onChange={(e) =>
+                            setEditComparisons((prev) =>
+                              prev.map((item, i) =>
+                                i === idx ? { ...item, rowsText: e.target.value } : item
+                              )
+                            )
+                          }
+                          placeholder="例如：疼痛特点 | 餐后痛 | 饥饿痛、夜间痛"
+                          className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1418] p-2 text-xs text-slate-900 dark:text-slate-100"
+                        />
+                      </div>
+                    ))}
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="edit-entry-refs"
+                      className="block text-xs font-medium text-slate-600 dark:text-slate-300"
+                    >
+                      参考依据（选填，每行一条真实教材或指南名称）
+                    </label>
+                    <textarea
+                      id="edit-entry-refs"
+                      rows={2}
+                      value={editSourceRefsText}
+                      onChange={(e) => setEditSourceRefsText(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C21] p-2.5 text-xs text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 pt-1">
                     <button
                       type="button"
                       onClick={() => setEditingEntryId(null)}
@@ -764,6 +1094,22 @@ export const KnowledgeDictionaryView: React.FC<KnowledgeDictionaryViewProps> = (
                     </ul>
                   </div>
 
+                  {/* 2.5 Dual-Layer Clinical Update Notice (when exam phrasing diverges from modern clinical guidelines) */}
+                  {activeEntry.clinicalUpdate && (
+                    <div
+                      role="note"
+                      aria-label="临床更新提醒"
+                      className="rounded-2xl bg-amber-50/90 dark:bg-amber-950/35 border border-amber-200/80 dark:border-amber-800/60 p-4 space-y-1"
+                    >
+                      <h3 className="text-xs font-semibold text-amber-800 dark:text-amber-300">
+                        临床更新提醒
+                      </h3>
+                      <p className="text-xs sm:text-sm text-amber-950/90 dark:text-amber-100/90 leading-relaxed">
+                        {activeEntry.clinicalUpdate}
+                      </p>
+                    </div>
+                  )}
+
                   {/* 3. 记忆方法 */}
                   <div className="rounded-2xl bg-[#EEF5F4] dark:bg-[#132629] p-4 flex items-start justify-between gap-3">
                     <div>
@@ -784,26 +1130,62 @@ export const KnowledgeDictionaryView: React.FC<KnowledgeDictionaryViewProps> = (
                     </button>
                   </div>
 
-                  {/* 4. 容易混淆 */}
+                  {/* 4. 容易混淆 (Structured 3-column table when rows exist, clean fallback otherwise) */}
                   {activeEntry.comparisons.length > 0 && (
-                    <div className="pt-4 border-t border-slate-100 dark:border-slate-800/80 space-y-2.5">
+                    <div className="pt-4 border-t border-slate-100 dark:border-slate-800/80 space-y-3">
                       <h3 className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                         容易混淆
                       </h3>
-                      <div className="space-y-2.5">
-                        {activeEntry.comparisons.map((comp, idx) => (
-                          <div
-                            key={idx}
-                            className="rounded-xl bg-[#F8FAFB] dark:bg-[#0E171B] px-3.5 py-3 space-y-1"
-                          >
-                            <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                              {comp.versus}
-                            </p>
-                            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                              {comp.distinction}
-                            </p>
-                          </div>
-                        ))}
+                      <div className="space-y-3">
+                        {activeEntry.comparisons.map((comp, idx) =>
+                          comp.titleA && comp.titleB && comp.rows && comp.rows.length > 0 ? (
+                            <div
+                              key={idx}
+                              className="overflow-x-auto rounded-2xl border border-slate-200/80 dark:border-slate-800"
+                            >
+                              <table className="w-full text-left text-xs border-collapse">
+                                <thead>
+                                  <tr className="bg-[#F6F9F9] dark:bg-[#0E171B] text-slate-700 dark:text-slate-200">
+                                    <th className="py-2 px-3 font-semibold w-[22%]">对比项</th>
+                                    <th className="py-2 px-3 font-semibold w-[39%]">
+                                      {comp.titleA}
+                                    </th>
+                                    <th className="py-2 px-3 font-semibold w-[39%]">
+                                      {comp.titleB}
+                                    </th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                                  {comp.rows.map((row, rIdx) => (
+                                    <tr key={rIdx}>
+                                      <td className="py-2 px-3 font-medium text-slate-500 dark:text-slate-400 align-top">
+                                        {row.aspect}
+                                      </td>
+                                      <td className="py-2 px-3 text-slate-800 dark:text-slate-200 align-top leading-relaxed">
+                                        {row.a}
+                                      </td>
+                                      <td className="py-2 px-3 text-slate-800 dark:text-slate-200 align-top leading-relaxed">
+                                        {row.b}
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          ) : (
+                            <div
+                              key={idx}
+                              className="rounded-xl bg-[#F8FAFB] dark:bg-[#0E171B] px-3.5 py-3 space-y-1"
+                            >
+                              <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                                {comp.versus}
+                              </p>
+                              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                                {comp.distinction}
+                              </p>
+                            </div>
+                          )
+                        )}
                       </div>
                     </div>
                   )}
@@ -830,11 +1212,14 @@ export const KnowledgeDictionaryView: React.FC<KnowledgeDictionaryViewProps> = (
                     </div>
                   )}
 
-                  {/* Source line */}
-                  {activeEntry.sourceRefs.length > 0 && (
-                    <p className="text-[11px] text-slate-400 dark:text-slate-500">
-                      参考依据：{activeEntry.sourceRefs.join(' · ')}
-                    </p>
+                  {/* Honest Provenance & Citations (separate originNote from textbook sourceRefs) */}
+                  {(activeEntry.originNote || activeEntry.sourceRefs.length > 0) && (
+                    <div className="space-y-1 text-[11px] text-slate-400 dark:text-slate-500">
+                      {activeEntry.originNote && <p>来源：{activeEntry.originNote}</p>}
+                      {activeEntry.sourceRefs.length > 0 && (
+                        <p>参考依据：{activeEntry.sourceRefs.join(' · ')}</p>
+                      )}
+                    </div>
                   )}
 
                   {/* 6. One-Tap Add to Memory Cards (with card kind picker + duplicate guard) */}
@@ -927,7 +1312,7 @@ export const KnowledgeDictionaryView: React.FC<KnowledgeDictionaryViewProps> = (
         </section>
       </div>
 
-      {/* Course Note -> AI Draft Knowledge Entry Modal (with explicit Review Gate) */}
+      {/* Course Note -> AI Draft Knowledge Entry Modal (Full Editable Review Gate) */}
       {showDraftModal && (
         <div
           role="dialog"
@@ -935,13 +1320,13 @@ export const KnowledgeDictionaryView: React.FC<KnowledgeDictionaryViewProps> = (
           aria-labelledby="draft-knowledge-title"
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/50 backdrop-blur-sm p-0 sm:p-4 modal-safe-backdrop"
         >
-          <div className="w-full max-w-lg rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#151F24] border border-slate-200 dark:border-slate-800 p-6 sheet-safe-bottom sm:pb-6 shadow-xl max-h-[88vh] overflow-y-auto">
+          <div className="w-full max-w-xl rounded-t-3xl sm:rounded-3xl bg-white dark:bg-[#151F24] border border-slate-200 dark:border-slate-800 p-6 sheet-safe-bottom sm:pb-6 shadow-xl max-h-[88vh] overflow-y-auto">
             <div className="flex items-center justify-between gap-3">
               <h2
                 id="draft-knowledge-title"
                 className="text-base font-semibold text-slate-900 dark:text-slate-100"
               >
-                {draftedEntry ? '核对词条草稿后收录' : '整理听课难记点 → 收录词典'}
+                {draftEditor ? '核对并修订词条草稿' : '录入新词条'}
               </h2>
               <button
                 type="button"
@@ -953,31 +1338,279 @@ export const KnowledgeDictionaryView: React.FC<KnowledgeDictionaryViewProps> = (
               </button>
             </div>
 
-            {draftedEntry ? (
-              <div className="mt-4 space-y-4">
+            {draftEditor ? (
+              <div className="mt-4 space-y-3.5">
                 <p className="text-xs text-amber-800 dark:text-amber-300 leading-relaxed">
-                  请先对照陶老师讲义或教材核对数值与结论，确认无误后再写入你的随身词典：
+                  以下所有字段均会在收录前写入词典，请逐项核对数值、鉴别表和挖空内容后再确认：
                 </p>
 
-                <div className="rounded-2xl bg-[#F6F9F9] dark:bg-[#0E171B] border border-slate-200/80 dark:border-slate-800 p-4 space-y-2.5 text-xs">
-                  <p className="text-slate-500 dark:text-slate-400">
-                    {draftedEntry.subject} · {draftedEntry.chapter}
-                  </p>
-                  <p className="text-base font-bold text-slate-900 dark:text-slate-100">
-                    {draftedEntry.title}
-                  </p>
-                  <p className="text-sm text-slate-800 dark:text-slate-200 leading-relaxed">
-                    {draftedEntry.summary}
-                  </p>
-                  <ul className="space-y-1 text-slate-700 dark:text-slate-300 list-disc pl-4">
-                    {draftedEntry.keyPoints.map((p, idx) => (
-                      <li key={idx}>{p}</li>
+                <div className="space-y-3 rounded-2xl bg-[#F6F9F9] dark:bg-[#0E171B] border border-slate-200/80 dark:border-slate-800 p-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label htmlFor="draft-subject" className="block text-[11px] font-medium text-slate-500">
+                        归属科目
+                      </label>
+                      <select
+                        id="draft-subject"
+                        value={draftEditor.subject}
+                        onChange={(e) =>
+                          setDraftEditor((prev) =>
+                            prev ? { ...prev, subject: e.target.value as NursingSubject } : prev
+                          )
+                        }
+                        className="mt-1 w-full min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C21] px-2.5 text-xs text-slate-900 dark:text-slate-100"
+                      >
+                        {NURSING_SUBJECTS.map((s) => (
+                          <option key={s} value={s}>
+                            {s}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="draft-chapter" className="block text-[11px] font-medium text-slate-500">
+                        所属章节
+                      </label>
+                      <input
+                        id="draft-chapter"
+                        type="text"
+                        value={draftEditor.chapter}
+                        onChange={(e) =>
+                          setDraftEditor((prev) => (prev ? { ...prev, chapter: e.target.value } : prev))
+                        }
+                        className="mt-1 w-full min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C21] px-2.5 text-xs text-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label htmlFor="draft-title" className="block text-[11px] font-medium text-slate-500">
+                        词条标题
+                      </label>
+                      <input
+                        id="draft-title"
+                        type="text"
+                        value={draftEditor.title}
+                        onChange={(e) =>
+                          setDraftEditor((prev) => (prev ? { ...prev, title: e.target.value } : prev))
+                        }
+                        className="mt-1 w-full min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C21] px-2.5 text-xs font-semibold text-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="draft-aliases" className="block text-[11px] font-medium text-slate-500">
+                        检索别名 / 缩写
+                      </label>
+                      <input
+                        id="draft-aliases"
+                        type="text"
+                        value={draftEditor.aliasesText}
+                        onChange={(e) =>
+                          setDraftEditor((prev) =>
+                            prev ? { ...prev, aliasesText: e.target.value } : prev
+                          )
+                        }
+                        className="mt-1 w-full min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C21] px-2.5 text-xs text-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label htmlFor="draft-summary" className="block text-[11px] font-medium text-slate-500">
+                      一句话理解
+                    </label>
+                    <textarea
+                      id="draft-summary"
+                      rows={2}
+                      value={draftEditor.summary}
+                      onChange={(e) =>
+                        setDraftEditor((prev) => (prev ? { ...prev, summary: e.target.value } : prev))
+                      }
+                      className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C21] p-2.5 text-xs text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="draft-keypoints" className="block text-[11px] font-medium text-slate-500">
+                      考试重点（每行一条）
+                    </label>
+                    <textarea
+                      id="draft-keypoints"
+                      rows={3}
+                      value={draftEditor.keyPointsText}
+                      onChange={(e) =>
+                        setDraftEditor((prev) =>
+                          prev ? { ...prev, keyPointsText: e.target.value } : prev
+                        )
+                      }
+                      className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C21] p-2.5 text-xs text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="draft-clinical" className="block text-[11px] font-medium text-slate-500">
+                      临床更新提醒（选填）
+                    </label>
+                    <textarea
+                      id="draft-clinical"
+                      rows={2}
+                      value={draftEditor.clinicalUpdate}
+                      onChange={(e) =>
+                        setDraftEditor((prev) =>
+                          prev ? { ...prev, clinicalUpdate: e.target.value } : prev
+                        )
+                      }
+                      className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C21] p-2.5 text-xs text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="draft-mnemonic" className="block text-[11px] font-medium text-slate-500">
+                      记忆方法 / 口诀
+                    </label>
+                    <input
+                      id="draft-mnemonic"
+                      type="text"
+                      value={draftEditor.mnemonic}
+                      onChange={(e) =>
+                        setDraftEditor((prev) => (prev ? { ...prev, mnemonic: e.target.value } : prev))
+                      }
+                      className="mt-1 w-full min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C21] px-2.5 text-xs text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="draft-cloze" className="block text-[11px] font-medium text-slate-500">
+                      填空句模板（选填，用 {'{{答案}}'} 标记挖空）
+                    </label>
+                    <input
+                      id="draft-cloze"
+                      type="text"
+                      value={draftEditor.suggestedCloze}
+                      onChange={(e) =>
+                        setDraftEditor((prev) =>
+                          prev ? { ...prev, suggestedCloze: e.target.value } : prev
+                        )
+                      }
+                      className="mt-1 w-full min-h-[38px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C21] px-2.5 text-xs text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+
+                  {/* Structured Comparisons in Review Gate */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-medium text-slate-500">
+                        容易混淆对比（对比项 | A | B）
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDraftEditor((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  comparisons: [
+                                    ...prev.comparisons,
+                                    { titleA: prev.title || '项目 A', titleB: '', rowsText: '' },
+                                  ],
+                                }
+                              : prev
+                          )
+                        }
+                        className="text-[11px] font-semibold text-[#0E746D] dark:text-[#5EEAD4]"
+                      >
+                        + 添加对比
+                      </button>
+                    </div>
+                    {draftEditor.comparisons.map((comp, idx) => (
+                      <div
+                        key={idx}
+                        className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C21] p-2.5 space-y-1.5"
+                      >
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={comp.titleA}
+                            onChange={(e) =>
+                              setDraftEditor((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      comparisons: prev.comparisons.map((item, i) =>
+                                        i === idx ? { ...item, titleA: e.target.value } : item
+                                      ),
+                                    }
+                                  : prev
+                              )
+                            }
+                            placeholder="项目 A"
+                            className="flex-1 min-h-[34px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1418] px-2 text-xs"
+                          />
+                          <span className="text-[11px] text-slate-400">vs</span>
+                          <input
+                            type="text"
+                            value={comp.titleB}
+                            onChange={(e) =>
+                              setDraftEditor((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      comparisons: prev.comparisons.map((item, i) =>
+                                        i === idx ? { ...item, titleB: e.target.value } : item
+                                      ),
+                                    }
+                                  : prev
+                              )
+                            }
+                            placeholder="项目 B"
+                            className="flex-1 min-h-[34px] rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1418] px-2 text-xs"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDraftEditor((prev) =>
+                                prev
+                                  ? {
+                                      ...prev,
+                                      comparisons: prev.comparisons.filter((_, i) => i !== idx),
+                                    }
+                                  : prev
+                              )
+                            }
+                            aria-label="删除对比组"
+                            className="min-h-[32px] min-w-[32px] flex items-center justify-center text-slate-400 hover:text-rose-600"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <textarea
+                          rows={2}
+                          value={comp.rowsText}
+                          onChange={(e) =>
+                            setDraftEditor((prev) =>
+                              prev
+                                ? {
+                                    ...prev,
+                                    comparisons: prev.comparisons.map((item, i) =>
+                                      i === idx ? { ...item, rowsText: e.target.value } : item
+                                    ),
+                                  }
+                                : prev
+                            )
+                          }
+                          className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1418] p-2 text-xs"
+                        />
+                      </div>
                     ))}
-                  </ul>
-                  <p className="font-medium text-[#0E746D] dark:text-[#5EEAD4]">
-                    口诀：{draftedEntry.mnemonic}
-                  </p>
+                  </div>
                 </div>
+
+                {draftError && (
+                  <p role="alert" className="text-xs font-medium text-rose-700 dark:text-rose-400">
+                    {draftError}
+                  </p>
+                )}
 
                 <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
                   <input
@@ -986,30 +1619,33 @@ export const KnowledgeDictionaryView: React.FC<KnowledgeDictionaryViewProps> = (
                     onChange={(e) => setAlsoCreateCard(e.target.checked)}
                     className="h-4 w-4 accent-[#0E746D]"
                   />
-                  <span>同时生成 1 张记忆卡加入今日抗遗忘队列</span>
+                  <span>同时加入记忆卡</span>
                 </label>
 
                 <div className="flex items-center justify-between gap-2 pt-2">
                   <button
                     type="button"
-                    onClick={() => setDraftedEntry(null)}
+                    onClick={() => {
+                      setDraftEditor(null);
+                      setDraftError('');
+                    }}
                     className="min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300"
                   >
-                    返回修改
+                    返回重写
                   </button>
                   <button
                     type="button"
                     onClick={handleConfirmDraftEntry}
                     className="min-h-[44px] px-5 rounded-xl bg-[#0E746D] text-white text-sm font-semibold hover:bg-[#0B5E58]"
                   >
-                    我已核对 · 收录到词典
+                    确认已核对并收录
                   </button>
                 </div>
               </div>
             ) : (
               <form onSubmit={handleDraftSubmit} className="mt-4 space-y-4">
-                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                  当前跟学：{currentCourseSubject} · {currentCourseChapter}。把课上记不住的概念、药物剂量或鉴别点打进来，帮你整理成手机秒查词条。
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  当前跟学：{currentCourseSubject} · {currentCourseChapter}
                 </p>
 
                 <div>
@@ -1024,9 +1660,12 @@ export const KnowledgeDictionaryView: React.FC<KnowledgeDictionaryViewProps> = (
                     rows={4}
                     value={noteInput}
                     onChange={(e) => setNoteInput(e.target.value)}
-                    placeholder="例如：洋地黄和排钾利尿剂合用为什么容易中毒？或者粘贴一段陶老师讲的难记数值…"
+                    placeholder="例如：洋地黄和排钾利尿剂合用为什么容易中毒？或者粘贴一段难记数值…"
                     className="mt-1.5 w-full rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1418] p-3.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
                   />
+                  <p className="mt-1.5 text-[11px] text-slate-400 dark:text-slate-500">
+                    请勿输入真实患者姓名、住院号、身份证号或手机号。
+                  </p>
                 </div>
 
                 {draftError && (

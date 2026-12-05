@@ -1,7 +1,11 @@
 import type {
+  CardComparisonPair,
   CardKind,
+  ComparisonRow,
+  KnowledgeComparison,
   KnowledgeEntry,
   MicroSessionMinutes,
+  MistakeRecord,
   NursingSubject,
   StudyFlashcard,
 } from '../types/study';
@@ -11,6 +15,15 @@ export interface KnowledgeSearchMatch {
   entry: KnowledgeEntry;
   score: number;
   matchedIn: 'title' | 'alias' | 'mnemonic' | 'keyPoint' | 'comparison' | 'summary' | 'chapter';
+}
+
+export interface UnifiedSearchHit {
+  kind: 'entry' | 'card' | 'mistake';
+  id: string;
+  title: string;
+  subtitle: string;
+  subject: NursingSubject;
+  score: number;
 }
 
 export interface ClozeSegment {
@@ -25,9 +38,9 @@ export const MICRO_SESSION_PRESETS: Array<{
   subtitle: string;
   cardLimit: number;
 }> = [
-  { minutes: 1, label: '1 分钟', subtitle: '快速记忆', cardLimit: 3 },
-  { minutes: 3, label: '3 分钟', subtitle: '碎片复习', cardLimit: 8 },
-  { minutes: 5, label: '5 分钟', subtitle: '集中巩固', cardLimit: 15 },
+  { minutes: 1, label: '约 1 分钟', subtitle: '3 张速记', cardLimit: 3 },
+  { minutes: 3, label: '约 3 分钟', subtitle: '8 张复习', cardLimit: 8 },
+  { minutes: 5, label: '约 5 分钟', subtitle: '15 张巩固', cardLimit: 15 },
 ];
 
 export const CARD_KIND_LABELS: Record<CardKind, string> = {
@@ -40,9 +53,69 @@ function normalizeQuery(raw: string): string {
   return raw.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
+function getComparisonSearchText(comp: KnowledgeComparison): string {
+  const parts: string[] = [];
+  if (comp.versus) parts.push(comp.versus);
+  if (comp.distinction) parts.push(comp.distinction);
+  if (comp.titleA) parts.push(comp.titleA);
+  if (comp.titleB) parts.push(comp.titleB);
+  if (comp.rows) {
+    for (const r of comp.rows) {
+      parts.push(r.aspect, r.a, r.b);
+    }
+  }
+  return parts.join(' ');
+}
+
 /**
- * Global weighted search across all KnowledgeEntry fields without requiring subject pre-selection.
- * Supports titles, aliases/abbreviations (e.g. COPD/DKA/CPR), numbers, symptoms, comparisons, and reverse mnemonic lookup.
+ * Convert a KnowledgeComparison (structured or legacy) into a clean CardComparisonPair.
+ */
+export function normalizeComparisonToPair(
+  comp: KnowledgeComparison,
+  fallbackTitle: string
+): CardComparisonPair {
+  if (comp.titleA && comp.titleB && comp.rows && comp.rows.length > 0) {
+    return {
+      titleA: comp.titleA,
+      titleB: comp.titleB,
+      rows: comp.rows.map((r) => ({ aspect: r.aspect, a: r.a, b: r.b })),
+    };
+  }
+
+  const parts = (comp.versus ?? '').split(/\s+vs\s+/i);
+  const titleA = comp.titleA?.trim() || parts[0]?.trim() || fallbackTitle;
+  const titleB = comp.titleB?.trim() || parts[1]?.trim() || '对比项';
+
+  // Split legacy semicolon-separated A vs B distinction cleanly when possible
+  const rawDist = (comp.distinction ?? '').trim();
+  const splitParts = rawDist
+    .split(/[；;]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const rows: ComparisonRow[] =
+    splitParts.length >= 2
+      ? [
+          {
+            aspect: '核心特征',
+            a: splitParts[0],
+            b: splitParts.slice(1).join('；'),
+          },
+        ]
+      : [
+          {
+            aspect: '鉴别要点',
+            a: rawDist || '待补充对比内容',
+            b: '点击右上角「编辑」补充两列细项',
+          },
+        ];
+
+  return { titleA, titleB, rows };
+}
+
+/**
+ * Cross-subject weighted search across KnowledgeEntry fields without requiring subject pre-selection.
+ * Supports titles, aliases/abbreviations (e.g. COPD/DKA/CPR), numbers, symptoms, comparisons, clinical updates, and reverse mnemonic lookup.
  */
 export function searchKnowledgeEntries(
   entries: KnowledgeEntry[],
@@ -72,15 +145,15 @@ export function searchKnowledgeEntries(
     const aliases = entry.aliases.map((a) => a.toLowerCase());
     const mnemonic = entry.mnemonic.toLowerCase();
     const summary = entry.summary.toLowerCase();
+    const clinical = (entry.clinicalUpdate ?? '').toLowerCase();
     const chapter = `${entry.subject} ${entry.chapter}`.toLowerCase();
     const keyPointsText = entry.keyPoints.join(' ').toLowerCase();
     const comparisonsText = entry.comparisons
-      .map((c) => `${c.versus} ${c.distinction}`)
+      .map(getComparisonSearchText)
       .join(' ')
       .toLowerCase();
-    const fullCorpus = `${title} ${aliases.join(' ')} ${mnemonic} ${summary} ${keyPointsText} ${comparisonsText} ${chapter}`;
+    const fullCorpus = `${title} ${aliases.join(' ')} ${mnemonic} ${summary} ${clinical} ${keyPointsText} ${comparisonsText} ${chapter}`;
 
-    // Multi-token queries must match every token somewhere in the entry
     if (!tokens.every((tok) => fullCorpus.includes(tok))) {
       continue;
     }
@@ -109,7 +182,7 @@ export function searchKnowledgeEntries(
       if (score <= 65) matchedIn = 'mnemonic';
     }
 
-    if (keyPointsText.includes(q)) {
+    if (keyPointsText.includes(q) || clinical.includes(q)) {
       score += 50;
       if (score <= 50) matchedIn = 'keyPoint';
     }
@@ -129,7 +202,6 @@ export function searchKnowledgeEntries(
       if (score <= 30) matchedIn = 'chapter';
     }
 
-    // Fallback partial multi-token score
     if (score === 0) {
       score = 25;
       matchedIn = 'keyPoint';
@@ -142,20 +214,90 @@ export function searchKnowledgeEntries(
     matches.push({ entry, score, matchedIn });
   }
 
-  return matches.sort((a, b) => b.score - a.score || a.entry.title.localeCompare(b.entry.title, 'zh-CN'));
+  return matches.sort(
+    (a, b) => b.score - a.score || a.entry.title.localeCompare(b.entry.title, 'zh-CN')
+  );
 }
 
 /**
- * Search flashcards by front, back, mnemonic, chapter, or subject.
+ * Search flashcards by front, back, clozeText, comparisonPair, mnemonic, chapter, or subject.
  */
-export function filterFlashcardsByQuery(cards: StudyFlashcard[], rawQuery: string): StudyFlashcard[] {
+export function filterFlashcardsByQuery(
+  cards: StudyFlashcard[],
+  rawQuery: string
+): StudyFlashcard[] {
   const q = normalizeQuery(rawQuery);
   if (!q) return cards;
   const tokens = q.split(' ').filter(Boolean);
   return cards.filter((c) => {
-    const corpus = `${c.front} ${c.back} ${c.clozeText ?? ''} ${c.mnemonic} ${c.chapter} ${c.subject}`.toLowerCase();
+    const compText = c.comparisonPair
+      ? `${c.comparisonPair.titleA} ${c.comparisonPair.titleB} ${c.comparisonPair.rows
+          .map((r) => `${r.aspect} ${r.a} ${r.b}`)
+          .join(' ')}`
+      : '';
+    const corpus = `${c.front} ${c.back} ${c.clozeText ?? ''} ${compText} ${c.mnemonic} ${c.chapter} ${c.subject}`.toLowerCase();
     return tokens.every((tok) => corpus.includes(tok));
   });
+}
+
+/**
+ * Unified Home search across dictionary entries, user/custom flashcards, and mistake records.
+ */
+export function searchAllStudyItems(
+  entries: KnowledgeEntry[],
+  cards: StudyFlashcard[],
+  mistakes: MistakeRecord[],
+  rawQuery: string,
+  limit = 7
+): UnifiedSearchHit[] {
+  const q = normalizeQuery(rawQuery);
+  if (!q) return [];
+  const tokens = q.split(' ').filter(Boolean);
+
+  const hits: UnifiedSearchHit[] = [];
+
+  // 1. Dictionary entries (highest priority)
+  const dictMatches = searchKnowledgeEntries(entries, rawQuery).slice(0, 5);
+  for (const m of dictMatches) {
+    hits.push({
+      kind: 'entry',
+      id: m.entry.id,
+      title: m.entry.title,
+      subtitle: m.entry.summary,
+      subject: m.entry.subject,
+      score: m.score + 20,
+    });
+  }
+
+  // 2. Flashcards not already covered by top dictionary entry hits
+  const matchedEntryIds = new Set(dictMatches.map((m) => m.entry.id));
+  for (const card of filterFlashcardsByQuery(cards, rawQuery)) {
+    if (card.knowledgeEntryId && matchedEntryIds.has(card.knowledgeEntryId)) continue;
+    hits.push({
+      kind: 'card',
+      id: card.id,
+      title: card.front,
+      subtitle: card.back,
+      subject: card.subject,
+      score: 55,
+    });
+  }
+
+  // 3. Mistake records
+  for (const mk of mistakes) {
+    const corpus = `${mk.title} ${mk.questionExtract} ${mk.correctAnswer} ${mk.mnemonic} ${mk.chapter} ${mk.subject}`.toLowerCase();
+    if (!tokens.every((t) => corpus.includes(t))) continue;
+    hits.push({
+      kind: 'mistake',
+      id: mk.id,
+      title: mk.title,
+      subtitle: mk.correctAnswer,
+      subject: mk.subject,
+      score: 60,
+    });
+  }
+
+  return hits.sort((a, b) => b.score - a.score).slice(0, limit);
 }
 
 /**
@@ -188,7 +330,7 @@ export function parseClozeSegments(text: string): ClozeSegment[] {
 }
 
 /**
- * Build a timed micro-review card queue (1 min = 3 cards, 3 min = 8 cards, 5 min = 15 cards).
+ * Build a timed micro-review card queue (approx 1 min = 3 cards, 3 min = 8 cards, 5 min = 15 cards).
  * Prioritizes due & lapsed cards first; if fewer due cards exist than target, fills remaining from least-reviewed cards.
  */
 export function buildTimedReviewQueue(
@@ -196,7 +338,8 @@ export function buildTimedReviewQueue(
   durationMin: MicroSessionMinutes,
   now: Date = new Date()
 ): StudyFlashcard[] {
-  const preset = MICRO_SESSION_PRESETS.find((p) => p.minutes === durationMin) ?? MICRO_SESSION_PRESETS[1];
+  const preset =
+    MICRO_SESSION_PRESETS.find((p) => p.minutes === durationMin) ?? MICRO_SESSION_PRESETS[1];
   const limit = Math.min(preset.cardLimit, cards.length);
   if (limit === 0) return [];
 
@@ -217,7 +360,7 @@ export function buildTimedReviewQueue(
 }
 
 /**
- * Detect whether a flashcard for a KnowledgeEntry (or identical front + kind) already exists.
+ * Detect whether a flashcard for a KnowledgeEntry (and optional cardKind) already exists.
  */
 export function findDuplicateCardForEntry(
   cards: StudyFlashcard[],
@@ -232,7 +375,9 @@ export function findDuplicateCardForEntry(
 }
 
 /**
- * Build a structured flashcard payload directly from a KnowledgeEntry for one-tap "加入我的记忆卡".
+ * Build a structured flashcard payload directly from a KnowledgeEntry for one-tap "加入记忆卡".
+ * - Comparison cards use genuine structured comparison rows when available.
+ * - Cloze cards honor entry.suggestedCloze directly when provided.
  */
 export function createCardDraftFromEntry(
   entry: KnowledgeEntry,
@@ -251,44 +396,46 @@ export function createCardDraftFromEntry(
 } {
   const firstPoint = entry.keyPoints[0] ?? entry.summary;
   const allPoints = entry.keyPoints.join('；');
+  const sourceLabel =
+    entry.sourceRefs.length > 0
+      ? entry.sourceRefs.join(' · ')
+      : entry.originNote || '来自知识词典';
 
   if (preferredKind === 'comparison' && entry.comparisons.length > 0) {
     const firstComp = entry.comparisons[0];
-    const parts = firstComp.versus.split(/\s+vs\s+/i);
-    const titleA = parts[0]?.trim() || entry.title;
-    const titleB = parts[1]?.trim() || '易混淆概念';
+    const pair = normalizeComparisonToPair(firstComp, entry.title);
+    const heading =
+      firstComp.versus || `${pair.titleA} vs ${pair.titleB}`;
+    const summaryBack =
+      firstComp.distinction ||
+      pair.rows.map((r) => `${r.aspect}：${pair.titleA}为${r.a}；${pair.titleB}为${r.b}`).join('。');
     return {
       subject: entry.subject,
       chapter: entry.chapter,
       cardKind: 'comparison',
       knowledgeEntryId: entry.id,
-      front: `高频鉴别：${firstComp.versus}`,
-      back: `${firstComp.distinction}（核心：${entry.summary}）`,
-      comparisonPair: {
-        titleA,
-        titleB,
-        rows: [
-          { aspect: '核心鉴别要点', a: firstComp.distinction, b: entry.summary },
-          ...(entry.keyPoints[0]
-            ? [{ aspect: '考试红线', a: entry.keyPoints[0], b: entry.keyPoints[1] ?? entry.mnemonic }]
-            : []),
-        ],
-      },
+      front: `鉴别对比：${heading}`,
+      back: summaryBack,
+      comparisonPair: pair,
       mnemonic: entry.mnemonic,
-      linkNote: entry.sourceRefs.join(' · ') || '来自知识词典',
+      linkNote: sourceLabel,
     };
   }
 
   if (preferredKind === 'cloze') {
-    // Automatically mask numeric/redline tokens inside first key point or summary for quick cloze recall
-    const sourceSentence = firstPoint;
-    const autoCloze = sourceSentence.replace(
-      /(\d+(?:[～\-–.]\d+)?\s*(?:%|ml\/h|ml\/24h|ml|mmHg|mmol\/L|μmol\/L|次\/分|滴\/分|小时|分钟|天|周|岁|cm|g|mg|U\/ml|L\/min))/gi,
-      '{{$1}}'
-    );
-    const clozeText = autoCloze.includes('{{')
-      ? autoCloze
-      : `${entry.title}核心记住：{{${entry.summary.slice(0, 36)}}}。`;
+    let clozeText: string;
+    if (entry.suggestedCloze && entry.suggestedCloze.includes('{{')) {
+      clozeText = entry.suggestedCloze;
+    } else {
+      const sourceSentence = firstPoint;
+      const autoCloze = sourceSentence.replace(
+        /(\d+(?:[～\-–.]\d+)?\s*(?:%|ml\/h|ml\/24h|ml|mmHg|mmol\/L|μmol\/L|次\/分|滴\/分|小时|分钟|天|周|岁|cm|g|mg|U\/ml|L\/min))/gi,
+        '{{$1}}'
+      );
+      clozeText = autoCloze.includes('{{')
+        ? autoCloze
+        : `${entry.title}核心记住：{{${entry.summary.slice(0, 36)}}}。`;
+    }
     return {
       subject: entry.subject,
       chapter: entry.chapter,
@@ -298,20 +445,27 @@ export function createCardDraftFromEntry(
       clozeText,
       back: allPoints || entry.summary,
       mnemonic: entry.mnemonic,
-      linkNote: entry.sourceRefs.join(' · ') || '来自知识词典',
+      linkNote: sourceLabel,
     };
   }
+
+  const firstComp = entry.comparisons[0];
+  const compHint = firstComp
+    ? `易混：${firstComp.versus || `${firstComp.titleA ?? ''} vs ${firstComp.titleB ?? ''}`} — ${
+        firstComp.distinction ||
+        firstComp.rows?.[0]?.aspect ||
+        ''
+      }`
+    : sourceLabel;
 
   return {
     subject: entry.subject,
     chapter: entry.chapter,
     cardKind: 'concept',
     knowledgeEntryId: entry.id,
-    front: `${entry.title}的核心考点与护理红线是什么？`,
+    front: `${entry.title}的核心考点与护理要点是什么？`,
     back: `${entry.summary} ${allPoints}`.trim(),
     mnemonic: entry.mnemonic,
-    linkNote: entry.comparisons[0]
-      ? `易混提示：${entry.comparisons[0].versus} — ${entry.comparisons[0].distinction}`
-      : entry.sourceRefs.join(' · ') || '来自知识词典',
+    linkNote: compHint,
   };
 }

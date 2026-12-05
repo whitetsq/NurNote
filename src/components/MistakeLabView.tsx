@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { MISTAKE_SAMPLES } from '../data/nursingSeed';
+import { detectPatientPrivacyRisk } from '../schemas/aiSchemas';
 import type { MistakeRecord, NursingSubject } from '../types/study';
 import { apiFetch } from '../utils/apiClient';
 
@@ -82,6 +83,11 @@ export const MistakeLabView: React.FC<MistakeLabViewProps> = ({
     setNeedAuthPrompt(false);
     if (!textInput.trim() && !imageBase64) {
       setErrorMsg('请先拍一张题目照片，或粘贴题干文字。');
+      return;
+    }
+    const privacyCheck = detectPatientPrivacyRisk(textInput);
+    if (privacyCheck.hasRisk) {
+      setErrorMsg(privacyCheck.reason || '检测到疑似真实患者隐私信息，请删除后再提交。');
       return;
     }
 
@@ -219,6 +225,9 @@ export const MistakeLabView: React.FC<MistakeLabViewProps> = ({
                 placeholder="把刷题 App 或讲义里的题目直接复制粘贴到这里..."
                 className="mt-1.5 w-full rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1418] p-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
               />
+              <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
+                请勿上传含真实患者姓名、住院号、身份证号或手机号的病历照片或文字。
+              </p>
             </div>
 
             {/* Quick sample fills */}

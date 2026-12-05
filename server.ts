@@ -17,6 +17,7 @@ import {
   AnalyzeMistakeRequestSchema,
   AnalyzeMistakeResponseSchema,
   CaseTutorRequestSchema,
+  detectPatientPrivacyRisk,
   DraftKnowledgeEntryRequestSchema,
   DraftKnowledgeEntryResponseSchema,
   GenerateCardsRequestSchema,
@@ -634,6 +635,13 @@ async function startServer() {
 
       const { text, imageBase64, imageMimeType } = reqCheck.data;
       const cleanedText = (text ?? '').trim();
+      const phiCheck = detectPatientPrivacyRisk(cleanedText);
+      if (phiCheck.hasRisk) {
+        return res.status(400).json({
+          code: 'PHI_DETECTED',
+          error: phiCheck.reason,
+        });
+      }
 
       const p = getProviders();
       if (p.textProvider === 'none') {
@@ -769,6 +777,13 @@ ${cleanedText ? `题目文字/补充：\n${cleanedText}` : '请直接根据图�
 
       const { notes, fileBase64, fileMimeType, fileName, subjectHint, count } = reqCheck.data;
       let cleanedNotes = (notes ?? '').trim();
+      const phiCheck = detectPatientPrivacyRisk(cleanedNotes);
+      if (phiCheck.hasRisk) {
+        return res.status(400).json({
+          code: 'PHI_DETECTED',
+          error: phiCheck.reason,
+        });
+      }
 
       const p = getProviders();
       if (p.textProvider === 'none') {
@@ -1081,24 +1096,41 @@ ${fileName ? `来源文件：${fileName}\n` : ''}${subjectHint ? `优先科目�
       }
 
       const { topicOrNote, subjectHint, chapterHint } = reqCheck.data;
+      const phiCheck = detectPatientPrivacyRisk(topicOrNote);
+      if (phiCheck.hasRisk) {
+        return res.status(400).json({
+          code: 'PHI_DETECTED',
+          error: phiCheck.reason,
+        });
+      }
       const p = getProviders();
       if (p.textProvider === 'none') {
         throw new StructuredAiError('NO_AI_KEY', '尚未配置 DeepSeek 密钥。', 503);
       }
 
       const systemInstruction =
-        '你是初级护师随身记忆词典编委，负责把学员听网课（如陶老师系统课）时难记的零散内容，整理成极简、准确、适合手机随时查阅和背诵的词条草稿。严格返回合法 JSON 对象，禁止长篇大论。';
-      const prompt = `请将下面这条初级护师听课笔记或难记知识点，整理成 1 条结构化词典草稿，严格返回以下 JSON：
+        '你是初级护师知识词典编委，负责把学员听课难记内容整理成简洁、准确、适合手机查阅与记忆的结构化词条草稿。严格返回合法 JSON 对象；若考试传统教材口径与现行临床指南存在差异，必须在 clinicalUpdate 中说明。';
+      const prompt = `请将下面这条初级护师笔记或难记知识点整理为 1 条结构化词典草稿，严格返回以下 JSON：
 {
   "title": "6-20字清晰词条名",
   "aliases": ["常用简称/药物/高频搜索词1", "关键词2"],
   "subject": "基础知识 / 相关专业知识 / 专业知识 / 专业实践能力 之一",
   "chapter": "系统 · 章节名",
-  "summary": "1-2句一句话理解（直接说清核心机制或红线）",
-  "keyPoints": ["考试重点1（尽量含准确数值或条件）", "考试重点2", "考试重点3"],
-  "mnemonic": "1句朗朗上口的顺口溜口诀",
+  "summary": "1-2句核心理解（直接说清机制或红线）",
+  "keyPoints": ["考试重点1（含准确数值或条件）", "考试重点2", "考试重点3"],
+  "clinicalUpdate": "若现行临床指南与考试传统教材有差异则简述（无差异可省略）",
+  "mnemonic": "1句顺口溜口诀",
   "comparisons": [
-    { "versus": "易混淆概念A vs 概念B", "distinction": "一句话核心鉴别点" }
+    {
+      "versus": "概念A vs 概念B",
+      "distinction": "一句话总结差异",
+      "titleA": "概念A名称",
+      "titleB": "概念B名称",
+      "rows": [
+        { "aspect": "比较维度1", "a": "A的具体表现/标准", "b": "B的具体表现/标准" },
+        { "aspect": "比较维度2", "a": "A的处置/特点", "b": "B的处置/特点" }
+      ]
+    }
   ],
   "suggestedCloze": "把最易考的1-3个数值或关键词用 {{...}} 挖空的一句填空题"
 }

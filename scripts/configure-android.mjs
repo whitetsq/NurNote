@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 
-const appVersion = process.env.APP_VERSION || '1.0.2';
+const appVersion = process.env.APP_VERSION || '2.0.0';
 const runNumber = Number(process.env.RUN_NUM || '2');
 
 const androidRoot = path.resolve(process.cwd(), 'android');

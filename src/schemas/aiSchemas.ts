@@ -150,6 +150,31 @@ export const GeneratePodcastResponseSchema = z.object({
 });
 
 // === 6. Draft Knowledge Entry from Course Notes (/api/ai/draft-knowledge) ===
+export const ComparisonRowSchema = z.object({
+  aspect: z.string().trim().min(1).max(60),
+  a: z.string().trim().min(1).max(260),
+  b: z.string().trim().min(1).max(260),
+});
+
+export const KnowledgeComparisonSchema = z
+  .object({
+    versus: z.string().trim().min(2).max(100).optional(),
+    distinction: z.string().trim().min(2).max(320).optional(),
+    titleA: z.string().trim().min(1).max(60).optional(),
+    titleB: z.string().trim().min(1).max(60).optional(),
+    rows: z.array(ComparisonRowSchema).max(8).optional(),
+  })
+  .refine(
+    (c) =>
+      Boolean(
+        (c.titleA && c.titleB && c.rows && c.rows.length > 0) ||
+          (c.versus && c.distinction)
+      ),
+    {
+      message: '对比项必须包含完整的结构化对比行或鉴别说明。',
+    }
+  );
+
 export const DraftKnowledgeEntryRequestSchema = z.object({
   topicOrNote: z.string().trim().min(2, '请输入想整理的知识点或听课笔记').max(4000),
   subjectHint: NursingSubjectSchema.optional(),
@@ -158,23 +183,59 @@ export const DraftKnowledgeEntryRequestSchema = z.object({
 
 export const DraftKnowledgeEntryResponseSchema = z.object({
   title: z.string().trim().min(2).max(80),
-  aliases: z.array(z.string().trim().min(1).max(30)).max(8).default([]),
+  aliases: z.array(z.string().trim().min(1).max(30)).max(10).default([]),
   subject: NursingSubjectSchema.catch('基础知识'),
   chapter: z.string().trim().min(1).max(60),
-  summary: z.string().trim().min(4).max(300),
-  keyPoints: z.array(z.string().trim().min(2).max(240)).min(1).max(5),
-  mnemonic: z.string().trim().min(2).max(240),
-  comparisons: z
-    .array(
-      z.object({
-        versus: z.string().trim().min(2).max(80),
-        distinction: z.string().trim().min(2).max(260),
-      })
-    )
-    .max(4)
-    .default([]),
-  suggestedCloze: z.string().trim().max(320).optional(),
+  summary: z.string().trim().min(4).max(360),
+  keyPoints: z.array(z.string().trim().min(2).max(300)).min(1).max(6),
+  mnemonic: z.string().trim().min(2).max(260),
+  clinicalUpdate: z.string().trim().max(420).optional(),
+  comparisons: z.array(KnowledgeComparisonSchema).max(4).default([]),
+  suggestedCloze: z.string().trim().max(360).optional(),
 });
+
+/**
+ * Lightweight privacy guard to prevent accidental submission of real patient identifiers (PHI/PII)
+ * to external LLM providers.
+ */
+export function detectPatientPrivacyRisk(text: string): { hasRisk: boolean; reason?: string } {
+  const trimmed = text.trim();
+  if (!trimmed) return { hasRisk: false };
+
+  // 18-digit Chinese national ID number
+  if (/(?:^|[^\d])\d{6}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dXx](?:[^\d]|$)/.test(trimmed)) {
+    return {
+      hasRisk: true,
+      reason: '检测到疑似身份证号，请先脱敏删除患者隐私信息后再提交。',
+    };
+  }
+
+  // 11-digit mainland mobile number
+  if (/(?:^|[^\d])1[3-9]\d{9}(?:[^\d]|$)/.test(trimmed)) {
+    return {
+      hasRisk: true,
+      reason: '检测到疑似手机号，请先删除真实联系方式后再提交。',
+    };
+  }
+
+  // Explicit hospitalization / medical record numbers with digits
+  if (/(?:住院号|病历号|门诊号|就诊卡号|医保卡号)\s*[:：#]?\s*[A-Za-z0-9-]{4,}/.test(trimmed)) {
+    return {
+      hasRisk: true,
+      reason: '检测到疑似住院号/病历号，请勿上传真实患者病历标识信息。',
+    };
+  }
+
+  // Explicit patient real name field (e.g. "患者姓名：张三" or "姓名:李四")
+  if (/(?:患者姓名|病人姓名|姓名)\s*[:：]\s*[\u4e00-\u9fa5]{2,4}(?:[\s,，。；;]|$)/.test(trimmed)) {
+    return {
+      hasRisk: true,
+      reason: '检测到疑似真实患者姓名字段，请删除姓名等隐私信息后再提交。',
+    };
+  }
+
+  return { hasRisk: false };
+}
 
 // === 7. Study Data Backup / Restore Validation ===
 const SerializedFsrsSchema = z.object({
@@ -189,64 +250,139 @@ const SerializedFsrsSchema = z.object({
   last_review: z.string().optional(),
 });
 
-export const StudyBackupSchema = z.object({
-  schemaVersion: z.number().int().min(1).max(5),
-  exportedAt: z.string(),
-  data: z.object({
-    profile: z.object({
-      examTrack: z.enum(['junior', 'nurse', 'supervisor']),
-      examDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-      shiftMode: z.enum(['off', 'day', 'night']),
-      streakDays: z.number().int().min(0),
-      lastActiveDate: z.string(),
-      darkMode: z.boolean(),
-      currentCourseSubject: NursingSubjectSchema.optional(),
-      currentCourseChapter: z.string().optional(),
-      lastStudiedEntryId: z.string().optional(),
-      lastStudiedAt: z.string().optional(),
-    }),
-    cards: z.array(
-      z.object({
-        id: z.string().min(1),
-        subject: NursingSubjectSchema,
-        chapter: z.string(),
-        cardKind: z.enum(['concept', 'cloze', 'comparison']).optional(),
-        knowledgeEntryId: z.string().optional(),
-        front: z.string(),
-        back: z.string(),
-        clozeText: z.string().optional(),
-        comparisonPair: z
-          .object({
-            titleA: z.string(),
-            titleB: z.string(),
-            rows: z.array(
-              z.object({
-                aspect: z.string(),
-                a: z.string(),
-                b: z.string(),
-              })
-            ),
-          })
-          .optional(),
-        mnemonic: z.string(),
-        linkNote: z.string(),
-        starred: z.boolean().optional(),
-        source: z.enum(['seed', 'mistake', 'notes', 'dictionary']).optional(),
-        verificationStatus: z.enum(['builtin', 'ai-unverified', 'user-verified']).optional(),
-        createdAt: z.string(),
-        fsrs: SerializedFsrsSchema,
-      })
-    ),
-    knowledgeEntries: z.array(z.record(z.string(), z.unknown())).optional(),
-    mistakes: z.array(z.record(z.string(), z.unknown())),
-    cases: z.array(z.record(z.string(), z.unknown())),
-    podcasts: z.array(z.record(z.string(), z.unknown())),
-    daily: z.object({
-      dateKey: z.string(),
-      cardsReviewed: z.number().int().min(0),
-      casesCompleted: z.number().int().min(0),
-      mistakesAnalyzed: z.number().int().min(0),
-      podcastsListened: z.number().int().min(0),
-    }),
-  }),
+export const ContentVerificationStatusSchema = z.enum([
+  'builtin',
+  'ai-unverified',
+  'user-verified',
+]);
+
+export const KnowledgeEntrySchema = z.object({
+  id: z.string().trim().min(1).max(120),
+  title: z.string().trim().min(1).max(160),
+  aliases: z.array(z.string().max(60)),
+  subject: NursingSubjectSchema,
+  chapter: z.string().max(120),
+  summary: z.string().min(1).max(1000),
+  keyPoints: z.array(z.string().min(1).max(600)).min(1),
+  mnemonic: z.string().max(600),
+  clinicalUpdate: z.string().max(1000).optional(),
+  suggestedCloze: z.string().max(600).optional(),
+  comparisons: z.array(KnowledgeComparisonSchema),
+  sourceRefs: z.array(z.string().max(240)),
+  originNote: z.string().max(200).optional(),
+  reviewedAt: z.string().max(40).optional(),
+  verificationStatus: ContentVerificationStatusSchema,
+  relatedEntryIds: z.array(z.string().min(1)),
+  starred: z.boolean().optional(),
+  createdAt: z.string(),
 });
+
+export const ActiveReviewSessionSchema = z.object({
+  durationMin: z.union([z.literal(1), z.literal(3), z.literal(5)]),
+  cardIds: z.array(z.string().min(1)),
+  completedIds: z.array(z.string().min(1)),
+  requeuedIds: z.array(z.string().min(1)).optional(),
+  startedAt: z.string(),
+});
+
+export const StudyBackupSchema = z
+  .object({
+    schemaVersion: z.number().int().min(1).max(5),
+    exportedAt: z.string(),
+    data: z.object({
+      seededVersion: z.number().int().min(1).max(20).optional(),
+      profile: z.object({
+        examTrack: z.enum(['junior', 'nurse', 'supervisor']),
+        examDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        shiftMode: z.enum(['off', 'day', 'night']),
+        streakDays: z.number().int().min(0),
+        lastActiveDate: z.string(),
+        darkMode: z.boolean(),
+        currentCourseSubject: NursingSubjectSchema.optional(),
+        currentCourseChapter: z.string().optional(),
+        lastStudiedEntryId: z.string().optional(),
+        lastStudiedAt: z.string().optional(),
+      }),
+      cards: z.array(
+        z.object({
+          id: z.string().min(1),
+          subject: NursingSubjectSchema,
+          chapter: z.string(),
+          cardKind: z.enum(['concept', 'cloze', 'comparison']).optional(),
+          knowledgeEntryId: z.string().optional(),
+          front: z.string(),
+          back: z.string(),
+          clozeText: z.string().optional(),
+          comparisonPair: z
+            .object({
+              titleA: z.string(),
+              titleB: z.string(),
+              rows: z.array(ComparisonRowSchema),
+            })
+            .optional(),
+          mnemonic: z.string(),
+          linkNote: z.string(),
+          starred: z.boolean().optional(),
+          source: z.enum(['seed', 'mistake', 'notes', 'dictionary']).optional(),
+          verificationStatus: ContentVerificationStatusSchema.optional(),
+          createdAt: z.string(),
+          fsrs: SerializedFsrsSchema,
+        })
+      ),
+      knowledgeEntries: z.array(KnowledgeEntrySchema).optional(),
+      mistakes: z.array(z.record(z.string(), z.unknown())),
+      cases: z.array(z.record(z.string(), z.unknown())),
+      podcasts: z.array(z.record(z.string(), z.unknown())),
+      daily: z.object({
+        dateKey: z.string(),
+        cardsReviewed: z.number().int().min(0),
+        casesCompleted: z.number().int().min(0),
+        mistakesAnalyzed: z.number().int().min(0),
+        podcastsListened: z.number().int().min(0),
+      }),
+      activeSession: ActiveReviewSessionSchema.nullable().optional(),
+    }),
+  })
+  .superRefine((backup, ctx) => {
+    const cardIds = new Set<string>();
+    for (let i = 0; i < backup.data.cards.length; i++) {
+      const id = backup.data.cards[i].id;
+      if (cardIds.has(id)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['data', 'cards', i, 'id'],
+          message: `存在重复的记忆卡 ID：${id}`,
+        });
+      }
+      cardIds.add(id);
+    }
+
+    const entries = backup.data.knowledgeEntries;
+    if (entries && entries.length > 0) {
+      const entryIds = new Set<string>();
+      for (let i = 0; i < entries.length; i++) {
+        const id = entries[i].id;
+        if (entryIds.has(id)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['data', 'knowledgeEntries', i, 'id'],
+            message: `存在重复的知识词条 ID：${id}`,
+          });
+        }
+        entryIds.add(id);
+      }
+
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        for (const relId of entry.relatedEntryIds) {
+          if (!entryIds.has(relId)) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ['data', 'knowledgeEntries', i, 'relatedEntryIds'],
+              message: `词条 ${entry.id} 引用了不存在的关联词条 ID：${relId}`,
+            });
+          }
+        }
+      }
+    }
+  });

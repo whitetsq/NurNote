@@ -17,10 +17,12 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import { detectPatientPrivacyRisk } from '../schemas/aiSchemas';
 import {
   NURSING_SUBJECTS,
   type ActiveReviewSession,
   type CardKind,
+  type ComparisonRow,
   type ContentVerificationStatus,
   type FsrsRatingKey,
   type NursingSubject,
@@ -47,15 +49,23 @@ interface DraftGeneratedCard {
 interface FlashcardViewProps {
   cards: StudyFlashcard[];
   initialSubject?: NursingSubject | '全部';
+  initialDeckMode?: 'due' | 'all' | 'starred';
+  initialSearchQuery?: string;
   activeSession?: ActiveReviewSession | null;
   onPauseSession?: () => void;
   onEndSession?: () => void;
   onOpenKnowledgeEntry?: (entryId: string) => void;
   onReview: (cardId: string, rating: FsrsRatingKey) => void;
   onToggleStar: (cardId: string) => void;
+  onVerifyCard?: (cardId: string) => void;
   onUpdateCard: (
     cardId: string,
-    patch: Partial<Pick<StudyFlashcard, 'front' | 'back' | 'mnemonic' | 'linkNote'>>
+    patch: Partial<
+      Pick<
+        StudyFlashcard,
+        'front' | 'back' | 'mnemonic' | 'linkNote' | 'clozeText' | 'comparisonPair'
+      >
+    >
   ) => void;
   onAddCards: (
     cards: Array<{
@@ -101,39 +111,48 @@ const RATING_BUTTONS: Array<{
 
 function getProvenanceLabel(card: StudyFlashcard): { text: string; warn: boolean } {
   if (card.verificationStatus === 'ai-unverified') {
-    return { text: 'AI 生成 · 待核对', warn: true };
+    return { text: 'AI生成 · 待核对', warn: true };
   }
   if (card.verificationStatus === 'user-verified') {
     return { text: '已核对', warn: false };
   }
-  return { text: '内置高频', warn: false };
+  return { text: '内置参考', warn: false };
 }
 
 export const FlashcardView: React.FC<FlashcardViewProps> = ({
   cards,
   initialSubject = '全部',
+  initialDeckMode = 'due',
+  initialSearchQuery = '',
   activeSession = null,
   onPauseSession,
   onEndSession,
   onOpenKnowledgeEntry,
   onReview,
   onToggleStar,
+  onVerifyCard,
   onUpdateCard,
   onAddCards,
   onOpenSettings,
 }) => {
   const [subjectFilter, setSubjectFilter] = useState<NursingSubject | '全部'>(initialSubject);
   const [cardKindFilter, setCardKindFilter] = useState<CardKind | '全部'>('全部');
-  const [deckMode, setDeckMode] = useState<'due' | 'all' | 'starred'>('due');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [deckMode, setDeckMode] = useState<'due' | 'all' | 'starred'>(initialDeckMode);
+  const [searchQuery, setSearchQuery] = useState(initialSearchQuery);
   const [revealed, setRevealed] = useState(false);
   const [revealedBlanks, setRevealedBlanks] = useState<Record<number, boolean>>({});
   const [browseIndex, setBrowseIndex] = useState(0);
 
-  // Inline card correction / edit state
+  // Full inline card correction / edit state (supports front, back, mnemonic, linkNote, clozeText, comparisonPair)
   const [editingCardId, setEditingCardId] = useState<string | null>(null);
+  const [editFront, setEditFront] = useState('');
   const [editBack, setEditBack] = useState('');
   const [editMnemonic, setEditMnemonic] = useState('');
+  const [editLinkNote, setEditLinkNote] = useState('');
+  const [editClozeText, setEditClozeText] = useState('');
+  const [editCompTitleA, setEditCompTitleA] = useState('');
+  const [editCompTitleB, setEditCompTitleB] = useState('');
+  const [editCompRows, setEditCompRows] = useState<ComparisonRow[]>([]);
 
   // Import Notes / PDF Handout AI modal state + Review Gate
   const handoutInputRef = useRef<HTMLInputElement | null>(null);
@@ -221,19 +240,62 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
 
   const startEditCard = (card: StudyFlashcard) => {
     setEditingCardId(card.id);
+    setEditFront(card.front);
     setEditBack(card.back);
     setEditMnemonic(card.mnemonic);
+    setEditLinkNote(card.linkNote);
+    setEditClozeText(card.clozeText ?? '');
+    setEditCompTitleA(card.comparisonPair?.titleA ?? '');
+    setEditCompTitleB(card.comparisonPair?.titleB ?? '');
+    setEditCompRows(
+      card.comparisonPair?.rows?.map((r) => ({ ...r })) ?? [
+        { aspect: '对比项', a: '', b: '' },
+      ]
+    );
   };
 
   const saveEditCard = () => {
-    if (!editingCardId) return;
+    if (!editingCardId || !currentCard) return;
+    const trimmedFront = editFront.trim();
     const trimmedBack = editBack.trim();
     const trimmedMnemonic = editMnemonic.trim();
-    if (!trimmedBack) return;
-    onUpdateCard(editingCardId, {
+    if (!trimmedFront || !trimmedBack) return;
+
+    const patch: Partial<
+      Pick<
+        StudyFlashcard,
+        'front' | 'back' | 'mnemonic' | 'linkNote' | 'clozeText' | 'comparisonPair'
+      >
+    > = {
+      front: trimmedFront,
       back: trimmedBack,
       mnemonic: trimmedMnemonic || '请结合教材记忆关键数值',
-    });
+      linkNote: editLinkNote.trim() || currentCard.linkNote,
+    };
+
+    if ((currentCard.cardKind ?? 'concept') === 'cloze') {
+      patch.clozeText = editClozeText.trim() || currentCard.clozeText;
+    }
+
+    if ((currentCard.cardKind ?? 'concept') === 'comparison') {
+      const cleanRows = editCompRows
+        .map((r) => ({
+          aspect: r.aspect.trim(),
+          a: r.a.trim(),
+          b: r.b.trim(),
+        }))
+        .filter((r) => r.aspect || r.a || r.b);
+      patch.comparisonPair = {
+        titleA: editCompTitleA.trim() || currentCard.comparisonPair?.titleA || '项目 A',
+        titleB: editCompTitleB.trim() || currentCard.comparisonPair?.titleB || '项目 B',
+        rows:
+          cleanRows.length > 0
+            ? cleanRows
+            : currentCard.comparisonPair?.rows ?? [{ aspect: '核心区别', a: '—', b: '—' }],
+      };
+    }
+
+    onUpdateCard(editingCardId, patch);
     setEditingCardId(null);
   };
 
@@ -288,6 +350,11 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
     setImportSuccess('');
     if (!notesInput.trim() && !uploadedFile) {
       setImportError('请先上传讲义截图/文本笔记，或粘贴网课笔记内容。');
+      return;
+    }
+    const privacyCheck = detectPatientPrivacyRisk(notesInput);
+    if (privacyCheck.hasRisk) {
+      setImportError(privacyCheck.reason || '检测到疑似真实患者隐私信息，请删除后再提交。');
       return;
     }
 
@@ -365,14 +432,11 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
           <div className="flex items-center gap-2.5 text-sm">
             <Clock className="w-4 h-4 text-[#0E746D] dark:text-[#5EEAD4] shrink-0" aria-hidden="true" />
             <span className="font-semibold text-slate-900 dark:text-slate-100">
-              {activeSession.durationMin} 分钟碎片复习
+              约 {activeSession.durationMin} 分钟碎片复习
             </span>
             <span className="text-slate-400">·</span>
             <span className="font-mono-num text-xs font-medium text-[#0E746D] dark:text-[#5EEAD4]">
-              进度 {activeSession.completedIds.length}/{activeSession.cardIds.length}
-            </span>
-            <span className="hidden sm:inline text-xs text-slate-500 dark:text-slate-400">
-              · 可随时暂停，进度自动保留
+              {activeSession.completedIds.length}/{activeSession.cardIds.length}
             </span>
           </div>
 
@@ -384,7 +448,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                 className="min-h-[38px] px-3 rounded-xl bg-white dark:bg-[#131C21] border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1 whitespace-nowrap"
               >
                 <Pause className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>暂停回首页</span>
+                <span>暂停</span>
               </button>
             )}
             {onEndSession && (
@@ -396,7 +460,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                 }}
                 className="min-h-[38px] px-3 rounded-xl text-xs font-medium text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 whitespace-nowrap"
               >
-                切回自由刷卡
+                退出定时
               </button>
             )}
           </div>
@@ -407,14 +471,10 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-slate-900 dark:text-slate-50">
-            抗遗忘记忆卡
+            记忆卡
           </h1>
-          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            当前队列{' '}
-            <span className="font-mono-num font-semibold text-slate-800 dark:text-slate-200">
-              {activeQueue.length}
-            </span>{' '}
-            张 · 概念卡 / 填空卡 / 对比卡 · FSRS 自动安排下次出现时间
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+            当前队列 {activeQueue.length} 张
           </p>
         </div>
 
@@ -638,7 +698,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                     })}
                     {!revealed && (
                       <p className="mt-3 text-[11px] text-slate-400 dark:text-slate-500">
-                        可逐个点击灰色填空核对数值，或直接点击下方按钮查看完整解析与口诀
+                        点击空位可逐个查看
                       </p>
                     )}
                   </div>
@@ -655,9 +715,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                       </div>
                     </div>
                     <p className="text-xs text-center text-slate-500 dark:text-slate-400">
-                      先在脑中依次回忆两者的「
-                      {currentCard.comparisonPair.rows.map((r) => r.aspect).join(' / ')}
-                      」区别，再展开核对
+                      对比项：{currentCard.comparisonPair.rows.map((r) => r.aspect).join(' / ')}
                     </p>
                   </div>
                 )}
@@ -667,6 +725,133 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                   <div className="mt-6 pt-6 border-t border-slate-100 dark:border-slate-800 space-y-4">
                     {editingCardId === currentCard.id ? (
                       <div className="space-y-3 rounded-2xl bg-slate-50 dark:bg-[#0D1418] p-4 border border-slate-200 dark:border-slate-700">
+                        <div>
+                          <label
+                            htmlFor="edit-card-front"
+                            className="block text-xs font-medium text-slate-600 dark:text-slate-300"
+                          >
+                            修订题干
+                          </label>
+                          <input
+                            id="edit-card-front"
+                            type="text"
+                            value={editFront}
+                            onChange={(e) => setEditFront(e.target.value)}
+                            className="mt-1 w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C21] px-3 text-sm text-slate-900 dark:text-slate-100"
+                          />
+                        </div>
+
+                        {currentKind === 'cloze' && (
+                          <div>
+                            <label
+                              htmlFor="edit-card-cloze"
+                              className="block text-xs font-medium text-slate-600 dark:text-slate-300"
+                            >
+                              修订填空句（用 {'{{答案}}'} 标记挖空）
+                            </label>
+                            <textarea
+                              id="edit-card-cloze"
+                              rows={2}
+                              value={editClozeText}
+                              onChange={(e) => setEditClozeText(e.target.value)}
+                              className="mt-1 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C21] p-2.5 text-sm text-slate-900 dark:text-slate-100"
+                            />
+                          </div>
+                        )}
+
+                        {currentKind === 'comparison' && (
+                          <div className="space-y-2">
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                                修订对比表
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditCompRows((prev) => [
+                                    ...prev,
+                                    { aspect: '', a: '', b: '' },
+                                  ])
+                                }
+                                className="text-xs font-semibold text-[#0E746D] dark:text-[#5EEAD4]"
+                              >
+                                + 加一行
+                              </button>
+                            </div>
+                            <div className="grid grid-cols-2 gap-2">
+                              <input
+                                type="text"
+                                value={editCompTitleA}
+                                onChange={(e) => setEditCompTitleA(e.target.value)}
+                                placeholder="项目 A 名称"
+                                className="min-h-[36px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C21] px-2.5 text-xs font-semibold text-slate-900 dark:text-slate-100"
+                              />
+                              <input
+                                type="text"
+                                value={editCompTitleB}
+                                onChange={(e) => setEditCompTitleB(e.target.value)}
+                                placeholder="项目 B 名称"
+                                className="min-h-[36px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C21] px-2.5 text-xs font-semibold text-slate-900 dark:text-slate-100"
+                              />
+                            </div>
+                            <div className="space-y-1.5">
+                              {editCompRows.map((row, idx) => (
+                                <div key={idx} className="grid grid-cols-12 gap-1.5 items-center">
+                                  <input
+                                    type="text"
+                                    value={row.aspect}
+                                    onChange={(e) =>
+                                      setEditCompRows((prev) =>
+                                        prev.map((item, i) =>
+                                          i === idx ? { ...item, aspect: e.target.value } : item
+                                        )
+                                      )
+                                    }
+                                    placeholder="对比项"
+                                    className="col-span-3 min-h-[34px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C21] px-2 text-xs"
+                                  />
+                                  <input
+                                    type="text"
+                                    value={row.a}
+                                    onChange={(e) =>
+                                      setEditCompRows((prev) =>
+                                        prev.map((item, i) =>
+                                          i === idx ? { ...item, a: e.target.value } : item
+                                        )
+                                      )
+                                    }
+                                    placeholder="A 特点"
+                                    className="col-span-4 min-h-[34px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C21] px-2 text-xs"
+                                  />
+                                  <input
+                                    type="text"
+                                    value={row.b}
+                                    onChange={(e) =>
+                                      setEditCompRows((prev) =>
+                                        prev.map((item, i) =>
+                                          i === idx ? { ...item, b: e.target.value } : item
+                                        )
+                                      )
+                                    }
+                                    placeholder="B 特点"
+                                    className="col-span-4 min-h-[34px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C21] px-2 text-xs"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setEditCompRows((prev) => prev.filter((_, i) => i !== idx))
+                                    }
+                                    aria-label="删除此对比行"
+                                    className="col-span-1 min-h-[34px] flex items-center justify-center text-slate-400 hover:text-rose-600"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
                         <div>
                           <label
                             htmlFor="edit-card-back"
@@ -694,7 +879,22 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                             type="text"
                             value={editMnemonic}
                             onChange={(e) => setEditMnemonic(e.target.value)}
-                            className="mt-1 w-full min-h-[42px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C21] px-3 text-sm text-slate-900 dark:text-slate-100"
+                            className="mt-1 w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C21] px-3 text-sm text-slate-900 dark:text-slate-100"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="edit-card-linknote"
+                            className="block text-xs font-medium text-slate-600 dark:text-slate-300"
+                          >
+                            修订延伸提示
+                          </label>
+                          <input
+                            id="edit-card-linknote"
+                            type="text"
+                            value={editLinkNote}
+                            onChange={(e) => setEditLinkNote(e.target.value)}
+                            className="mt-1 w-full min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#131C21] px-3 text-sm text-slate-900 dark:text-slate-100"
                           />
                         </div>
                         <div className="flex items-center justify-end gap-2">
@@ -760,15 +960,27 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                               {currentCard.back}
                             </p>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => startEditCard(currentCard)}
-                            aria-label="纠错编辑此闪卡"
-                            className="min-h-[36px] px-2.5 rounded-lg text-xs font-medium text-slate-500 hover:text-[#0E746D] dark:text-slate-400 dark:hover:text-[#5EEAD4] inline-flex items-center gap-1 whitespace-nowrap shrink-0"
-                          >
-                            <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>纠错</span>
-                          </button>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {currentCard.verificationStatus === 'ai-unverified' && onVerifyCard && (
+                              <button
+                                type="button"
+                                onClick={() => onVerifyCard(currentCard.id)}
+                                className="min-h-[36px] px-2.5 rounded-lg text-xs font-semibold text-[#0E746D] dark:text-[#5EEAD4] hover:bg-[#EEF5F4] dark:hover:bg-[#132629] inline-flex items-center gap-1 whitespace-nowrap"
+                              >
+                                <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>标为已核对</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => startEditCard(currentCard)}
+                              aria-label="纠错编辑此闪卡"
+                              className="min-h-[36px] px-2.5 rounded-lg text-xs font-medium text-slate-500 hover:text-[#0E746D] dark:text-slate-400 dark:hover:text-[#5EEAD4] inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+                            >
+                              <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>纠错</span>
+                            </button>
+                          </div>
                         </div>
 
                         {/* Mnemonic highlight surface */}
@@ -815,15 +1027,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                       </>
                     )}
                   </div>
-                ) : (
-                  currentKind === 'concept' && (
-                    <div className="mt-10 text-center">
-                      <p className="text-xs text-slate-400 dark:text-slate-500">
-                        先在脑中主动回忆关键数值与口诀，再翻面核对
-                      </p>
-                    </div>
-                  )
-                )}
+                ) : null}
               </div>
 
               {/* Action Bar in Thumb Zone */}
@@ -835,7 +1039,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                     className="w-full min-h-[48px] rounded-2xl bg-[#0E746D] text-white text-sm font-semibold hover:bg-[#0B5E58] transition-colors inline-flex items-center justify-center gap-2"
                   >
                     <Eye className="w-4 h-4" aria-hidden="true" />
-                    <span>显示答案与记忆口诀</span>
+                    <span>显示答案</span>
                   </button>
                 ) : (
                   <div className="grid grid-cols-4 gap-2">
@@ -862,10 +1066,10 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                 <CheckCircle2 className="w-6 h-6" />
               </div>
               <h2 className="mt-4 text-lg font-semibold text-slate-900 dark:text-slate-100">
-                {deckMode === 'due' ? '当前筛选下的到期卡片已全部复习完' : '暂无符合条件的卡片'}
+                {deckMode === 'due' ? '到期卡片已完成' : '暂无匹配卡片'}
               </h2>
-              <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
-                FSRS 算法已为你排好下次抗遗忘复习时间，也可以切到「全部卡片」自由巩固或去词典收录新卡片。
+              <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
+                可切换「全部卡片」继续练习。
               </p>
               <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
                 <button
@@ -880,14 +1084,14 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                   className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0E746D] text-white text-sm font-medium hover:bg-[#0B5E58] transition-colors inline-flex items-center gap-1.5"
                 >
                   <RotateCcw className="w-4 h-4" aria-hidden="true" />
-                  <span>浏览全部记忆卡</span>
+                  <span>浏览全部卡片</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setShowImport(true)}
                   className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-sm font-medium hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
                 >
-                  导入笔记生成新卡
+                  导入笔记制卡
                 </button>
               </div>
             </div>
@@ -898,7 +1102,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
         <aside className="lg:col-span-4 rounded-2xl bg-white dark:bg-[#131C21] border border-slate-200/80 dark:border-slate-800 p-5">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              {inMicroSession ? '本次碎片队列' : '本队列记忆卡一览'}
+              {inMicroSession ? '定时队列' : '当前队列'}
             </h3>
             <span className="font-mono-num text-xs text-slate-500 dark:text-slate-400">
               {activeQueue.length} 张
@@ -1136,6 +1340,9 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                     placeholder="例如：粘贴老师总结的“产褥感染体温变化、恶露分期与正常持续时间、前置胎盘与胎盘早剥鉴别”..."
                     className="mt-1.5 w-full rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1418] p-3.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
                   />
+                  <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
+                    请勿上传含真实患者姓名、住院号、身份证号或手机号的病历内容。
+                  </p>
                 </div>
 
                 {importError && (

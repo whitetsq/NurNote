@@ -104,9 +104,6 @@ export const PracticeHubView: React.FC<PracticeHubViewProps> = ({
           })}
         </div>
 
-        <p className="text-xs text-slate-500 dark:text-slate-400">
-          错题补强 · 临床题眼 · 离线磨耳朵
-        </p>
       </div>
 
       {subTab === 'mistakes' && (

@@ -59,6 +59,9 @@ export default function App() {
   const store = useStudyStore();
   const [activeTab, setActiveTab] = useState<AppTab>('today');
   const [cardSubjectHint, setCardSubjectHint] = useState<NursingSubject | '全部'>('全部');
+  const [cardDeckModeHint, setCardDeckModeHint] = useState<'due' | 'all'>('due');
+  const [cardSearchHint, setCardSearchHint] = useState('');
+  const [memoryNavNonce, setMemoryNavNonce] = useState(0);
   const [knowledgeQueryHint, setKnowledgeQueryHint] = useState('');
   const [knowledgeEntryHint, setKnowledgeEntryHint] = useState<string | null>(null);
   const [knowledgeStarredHint, setKnowledgeStarredHint] = useState(false);
@@ -179,15 +182,45 @@ export default function App() {
   const handleStartTimedSession = (minutes: MicroSessionMinutes) => {
     store.startTimedSession(minutes);
     setCardSubjectHint('全部');
+    setCardDeckModeHint('due');
+    setCardSearchHint('');
+    setMemoryNavNonce((n) => n + 1);
     setActiveTab('memory');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleStartDueReview = (subject?: NursingSubject) => {
+  const handleStartDueReview = (
+    subject?: NursingSubject,
+    deckMode: 'due' | 'all' = 'due'
+  ) => {
     store.clearActiveSession();
     setCardSubjectHint(subject ?? '全部');
+    setCardDeckModeHint(deckMode);
+    setCardSearchHint('');
+    setMemoryNavNonce((n) => n + 1);
     setActiveTab('memory');
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenFlashcardSearch = (query: string) => {
+    store.clearActiveSession();
+    setCardSubjectHint('全部');
+    setCardDeckModeHint('all');
+    setCardSearchHint(query);
+    setMemoryNavNonce((n) => n + 1);
+    setActiveTab('memory');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleDownloadCorruptBackup = () => {
+    if (!store.corruptBackupRaw) return;
+    const blob = new Blob([store.corruptBackupRaw], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `nurnote-corrupt-raw-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const handleNavigatePractice = (subTab: PracticeSubTab) => {
@@ -355,6 +388,37 @@ export default function App() {
         {/* Main Scrollable Content Area */}
         <main className="flex-1 min-w-0 w-full px-safe lg:ml-64 pb-mobile-nav-safe lg:pb-12">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-5 lg:py-8">
+            {/* Corrupt localStorage protection banner — pauses auto-overwrite until user exports or confirms reset */}
+            {store.corruptBackupRaw !== null && (
+              <div
+                role="alert"
+                className="mb-5 rounded-2xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>
+                    检测到原有本地学习数据格式异常，已暂存原始数据并暂停自动覆盖写入。建议先导出原始文件，或导入之前的正常备份。
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleDownloadCorruptBackup}
+                    className="min-h-[36px] px-3 rounded-lg bg-amber-700 text-white text-xs font-semibold hover:bg-amber-800 whitespace-nowrap"
+                  >
+                    导出原始损坏数据
+                  </button>
+                  <button
+                    type="button"
+                    onClick={store.confirmResetCorruptStorage}
+                    className="min-h-[36px] px-3 rounded-lg border border-amber-400 dark:border-amber-700 text-amber-900 dark:text-amber-200 text-xs font-medium hover:bg-amber-100 dark:hover:bg-amber-900/40 whitespace-nowrap"
+                  >
+                    确认重置并恢复写入
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Loud localStorage failure warning banner */}
             {store.storageError && (
               <div
@@ -399,6 +463,7 @@ export default function App() {
                 onStartDueReview={handleStartDueReview}
                 onOpenKnowledgeEntry={handleOpenKnowledgeEntry}
                 onSearchKnowledge={handleSearchKnowledge}
+                onOpenFlashcardSearch={handleOpenFlashcardSearch}
                 onOpenStarredKnowledge={handleOpenStarredKnowledge}
                 onNavigatePractice={handleNavigatePractice}
                 onNavigateTab={handleNavigateTab}
@@ -419,6 +484,7 @@ export default function App() {
                 onSelectEntry={store.recordLastStudiedEntry}
                 onToggleStar={store.toggleKnowledgeStar}
                 onUpdateEntry={store.updateKnowledgeEntry}
+                onVerifyEntry={store.verifyKnowledgeEntry}
                 onAddEntry={store.addKnowledgeEntry}
                 onAddCardFromEntry={store.addCardFromKnowledgeEntry}
                 onJumpToMemory={(subject) => handleStartDueReview(subject)}
@@ -428,15 +494,18 @@ export default function App() {
 
             {activeTab === 'memory' && (
               <FlashcardView
-                key={`${cardSubjectHint}-${store.activeSession?.startedAt ?? 'free'}`}
+                key={`${memoryNavNonce}-${cardSubjectHint}-${cardDeckModeHint}-${store.activeSession?.startedAt ?? 'free'}`}
                 cards={store.cards}
                 initialSubject={cardSubjectHint}
+                initialDeckMode={cardDeckModeHint}
+                initialSearchQuery={cardSearchHint}
                 activeSession={store.activeSession}
                 onPauseSession={() => handleNavigateTab('today')}
                 onEndSession={store.clearActiveSession}
                 onOpenKnowledgeEntry={handleOpenKnowledgeEntry}
                 onReview={store.recordCardReview}
                 onToggleStar={store.toggleCardStar}
+                onVerifyCard={store.verifyFlashcard}
                 onUpdateCard={store.updateFlashcard}
                 onAddCards={store.addFlashcards}
                 onOpenSettings={() => setShowSettings(true)}

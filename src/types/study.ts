@@ -29,9 +29,21 @@ export interface SerializedFsrsCard {
 
 export type ContentVerificationStatus = 'builtin' | 'ai-unverified' | 'user-verified';
 
+export interface ComparisonRow {
+  aspect: string;
+  a: string;
+  b: string;
+}
+
 export interface KnowledgeComparison {
-  versus: string;
-  distinction: string;
+  /** Legacy short heading (optional when titleA/titleB are present) */
+  versus?: string;
+  /** Legacy one-line summary (optional when rows are present) */
+  distinction?: string;
+  /** Structured side-by-side comparison fields */
+  titleA?: string;
+  titleB?: string;
+  rows?: ComparisonRow[];
 }
 
 export interface KnowledgeEntry {
@@ -43,8 +55,17 @@ export interface KnowledgeEntry {
   summary: string;
   keyPoints: string[];
   mnemonic: string;
+  /** Distinct clinical guideline update note when exam textbook口径 differs from current clinical practice */
+  clinicalUpdate?: string;
+  /** Optional explicit cloze sentence with {{...}} blanks for cloze card generation */
+  suggestedCloze?: string;
   comparisons: KnowledgeComparison[];
+  /** Genuine textbook/guideline citations only; leave empty for unverified personal notes */
   sourceRefs: string[];
+  /** Provenance label such as "用户听课笔记 · 循环系统" (separate from citations) */
+  originNote?: string;
+  /** Optional ISO date of last content audit/review */
+  reviewedAt?: string;
   verificationStatus: ContentVerificationStatus;
   relatedEntryIds: string[];
   starred?: boolean;
@@ -54,11 +75,7 @@ export interface KnowledgeEntry {
 export interface CardComparisonPair {
   titleA: string;
   titleB: string;
-  rows: Array<{
-    aspect: string;
-    a: string;
-    b: string;
-  }>;
+  rows: ComparisonRow[];
 }
 
 export interface StudyFlashcard {
@@ -84,6 +101,8 @@ export interface ActiveReviewSession {
   durationMin: MicroSessionMinutes;
   cardIds: string[];
   completedIds: string[];
+  /** Cards already moved to queue tail once on Again; prevents infinite same-session loops */
+  requeuedIds?: string[];
   startedAt: string;
 }
 

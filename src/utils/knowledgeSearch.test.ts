@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SEED_KNOWLEDGE_ENTRIES } from '../data/knowledgeDictionarySeed';
-import { createSeedFlashcards } from '../data/nursingSeed';
+import { createSeedFlashcards, SEED_MISTAKES } from '../data/nursingSeed';
 import {
   buildTimedReviewQueue,
   createCardDraftFromEntry,
   findDuplicateCardForEntry,
   parseClozeSegments,
+  searchAllStudyItems,
   searchKnowledgeEntries,
 } from './knowledgeSearch';
 
@@ -45,19 +46,50 @@ test('buildTimedReviewQueue respects 1/3/5-minute card budgets deterministically
   assert.equal(buildTimedReviewQueue(cards, 5, now).length, 15);
 });
 
-test('findDuplicateCardForEntry prevents duplicate cards for same entry and kind', () => {
+test('findDuplicateCardForEntry prevents duplicate cards and createCardDraftFromEntry honors suggestedCloze & structured comparisons', () => {
   const cards = createSeedFlashcards();
   const existing = findDuplicateCardForEntry(cards, 'ke-digitalis');
   assert.ok(existing);
   assert.equal(existing?.id, 'fc-01');
 
-  // Entry with no seed card yet (e.g. ke-fever-types) is not duplicated
   assert.equal(findDuplicateCardForEntry(cards, 'ke-fever-types'), undefined);
 
-  const clozeDraft = createCardDraftFromEntry(
-    SEED_KNOWLEDGE_ENTRIES.find((e) => e.id === 'ke-fever-types')!,
-    'cloze'
-  );
-  assert.equal(clozeDraft.cardKind, 'cloze');
-  assert.ok(clozeDraft.clozeText && clozeDraft.clozeText.includes('{{'));
+  // Entry with suggestedCloze uses it directly for cloze card
+  const acuteLhf = SEED_KNOWLEDGE_ENTRIES.find((e) => e.id === 'ke-acute-lhf')!;
+  assert.ok(acuteLhf.suggestedCloze);
+  assert.ok(acuteLhf.clinicalUpdate);
+  const lhfCloze = createCardDraftFromEntry(acuteLhf, 'cloze');
+  assert.equal(lhfCloze.clozeText, acuteLhf.suggestedCloze);
+
+  // Entry with structured comparison rows builds genuine side-by-side comparisonPair
+  const lhfComp = createCardDraftFromEntry(acuteLhf, 'comparison');
+  assert.equal(lhfComp.cardKind, 'comparison');
+  assert.ok(lhfComp.comparisonPair);
+  assert.equal(lhfComp.comparisonPair?.titleA, '急性左心衰（肺水肿）');
+  assert.equal(lhfComp.comparisonPair?.titleB, '休克患者');
+  assert.ok((lhfComp.comparisonPair?.rows.length ?? 0) >= 2);
+  // Ensure summary is never blindly stuffed into column B
+  assert.notEqual(lhfComp.comparisonPair?.rows[0]?.a, acuteLhf.summary);
 });
+
+test('searchAllStudyItems returns unified hits across dictionary entries, custom flashcards, and mistakes', () => {
+  const cards = createSeedFlashcards();
+  const customCard = {
+    ...cards[0],
+    id: 'fc-custom-notes-1',
+    knowledgeEntryId: undefined,
+    front: '洋地黄自制笔记卡：排钾利尿剂合用风险',
+  };
+  const hits = searchAllStudyItems(
+    SEED_KNOWLEDGE_ENTRIES,
+    [customCard, ...cards],
+    SEED_MISTAKES,
+    '洋地黄',
+    10
+  );
+  const kinds = new Set(hits.map((h) => h.kind));
+  assert.ok(kinds.has('entry'));
+  assert.ok(kinds.has('card'));
+  assert.ok(kinds.has('mistake'));
+});
+

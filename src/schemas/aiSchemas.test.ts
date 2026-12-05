@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   AnalyzeMistakeRequestSchema,
   AnalyzeMistakeResponseSchema,
+  detectPatientPrivacyRisk,
+  DraftKnowledgeEntryResponseSchema,
   GenerateCaseResponseSchema,
   StudyBackupSchema,
 } from './aiSchemas';
@@ -61,7 +63,141 @@ test('GenerateCaseResponseSchema rejects out-of-bounds correctIndex', () => {
   assert.equal(badCase.success, false);
 });
 
-test('StudyBackupSchema rejects malformed backup payloads', () => {
+test('StudyBackupSchema rejects malformed backup payloads, broken knowledgeEntries, duplicate IDs, and dangling relatedEntryIds', () => {
   const bad = StudyBackupSchema.safeParse({ schemaVersion: 1, data: {} });
   assert.equal(bad.success, false);
+
+  const baseProfile = {
+    examTrack: 'junior' as const,
+    examDate: '2027-04-18',
+    shiftMode: 'day' as const,
+    streakDays: 3,
+    lastActiveDate: '2026-12-05',
+    darkMode: false,
+  };
+  const baseDaily = {
+    dateKey: '2026-12-05',
+    cardsReviewed: 2,
+    casesCompleted: 0,
+    mistakesAnalyzed: 0,
+    podcastsListened: 0,
+  };
+
+  // Malformed knowledgeEntries (missing required fields like aliases / keyPoints)
+  const brokenEntry = StudyBackupSchema.safeParse({
+    schemaVersion: 3,
+    exportedAt: '2026-12-05T08:00:00.000Z',
+    data: {
+      profile: baseProfile,
+      knowledgeEntries: [{ id: 'ke-1', title: '不完整词条' }],
+      cards: [],
+      mistakes: [],
+      cases: [],
+      podcasts: [],
+      daily: baseDaily,
+    },
+  });
+  assert.equal(brokenEntry.success, false);
+
+  const validEntry = {
+    id: 'ke-1',
+    title: '洋地黄中毒',
+    aliases: ['地高辛'],
+    subject: '专业知识',
+    chapter: '循环系统',
+    summary: '安全窗窄，低钾最易诱发',
+    keyPoints: ['脉率<60次/分停药'],
+    mnemonic: '快补钾慢阿托',
+    comparisons: [],
+    relatedEntryIds: [],
+    sourceRefs: ['内科护理学'],
+    verificationStatus: 'builtin',
+    createdAt: '2026-12-05T08:00:00.000Z',
+  };
+
+  // Duplicate entry IDs rejected
+  const dupIds = StudyBackupSchema.safeParse({
+    schemaVersion: 3,
+    exportedAt: '2026-12-05T08:00:00.000Z',
+    data: {
+      profile: baseProfile,
+      knowledgeEntries: [validEntry, { ...validEntry }],
+      cards: [],
+      mistakes: [],
+      cases: [],
+      podcasts: [],
+      daily: baseDaily,
+    },
+  });
+  assert.equal(dupIds.success, false);
+
+  // Dangling relatedEntryIds rejected
+  const danglingRef = StudyBackupSchema.safeParse({
+    schemaVersion: 3,
+    exportedAt: '2026-12-05T08:00:00.000Z',
+    data: {
+      profile: baseProfile,
+      knowledgeEntries: [{ ...validEntry, relatedEntryIds: ['ke-does-not-exist'] }],
+      cards: [],
+      mistakes: [],
+      cases: [],
+      podcasts: [],
+      daily: baseDaily,
+    },
+  });
+  assert.equal(danglingRef.success, false);
+
+  // Clean backup passes
+  const good = StudyBackupSchema.safeParse({
+    schemaVersion: 3,
+    exportedAt: '2026-12-05T08:00:00.000Z',
+    data: {
+      profile: baseProfile,
+      knowledgeEntries: [validEntry],
+      cards: [],
+      mistakes: [],
+      cases: [],
+      podcasts: [],
+      daily: baseDaily,
+    },
+  });
+  assert.equal(good.success, true);
 });
+
+test('detectPatientPrivacyRisk blocks real patient identifiers while allowing normal clinical numbers', () => {
+  assert.equal(detectPatientPrivacyRisk('患者身份证 310101199001011234 诊断高血压').hasRisk, true);
+  assert.equal(detectPatientPrivacyRisk('联系电话 13812345678 随访').hasRisk, true);
+  assert.equal(detectPatientPrivacyRisk('住院号：2026041208 急性胰腺炎').hasRisk, true);
+  assert.equal(detectPatientPrivacyRisk('患者姓名：张伟 65岁').hasRisk, true);
+
+  // Normal clinical exam values and drug concentrations must pass cleanly
+  assert.equal(
+    detectPatientPrivacyRisk(
+      'BP 140/90 mmHg，青霉素皮试液 200-500 U/ml，血糖 13.9 mmol/L，尿量 < 400 ml/24h'
+    ).hasRisk,
+    false
+  );
+});
+
+test('DraftKnowledgeEntryResponseSchema accepts structured comparisons, clinicalUpdate, and suggestedCloze', () => {
+  const parsed = DraftKnowledgeEntryResponseSchema.safeParse({
+    title: '急性胰腺炎',
+    aliases: ['胰腺炎'],
+    subject: '专业知识',
+    chapter: '消化系统',
+    summary: '禁食胃肠减压减少胰液分泌',
+    keyPoints: ['禁食禁饮', '禁用吗啡'],
+    clinicalUpdate: '现代临床早期强调充分补液与营养支持。',
+    mnemonic: '禁食减压止痛防休克',
+    comparisons: [
+      {
+        titleA: '水肿型',
+        titleB: '出血坏死型',
+        rows: [{ aspect: '休克与低钙', a: '少见', b: '常见，预后差' }],
+      },
+    ],
+    suggestedCloze: '急性胰腺炎止痛禁用 {{吗啡}}，避免诱发 Oddi 括约肌痉挛。',
+  });
+  assert.equal(parsed.success, true);
+});
+
