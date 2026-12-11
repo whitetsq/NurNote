@@ -1,0 +1,2367 @@
+{
+  "schema_version": "knowledge-beta-0.1",
+  "package_id": "nurnote-private-beta-20261210-v01",
+  "date": "2026-12-10",
+  "language": "zh-CN",
+  "target_exam": "203 护理学（师）2027备考",
+  "purpose": "private_learning_ux_trial_not_validated_exam_bank_or_clinical_guidance",
+  "notice": "本包为证据窗口经AI回查的私有试学内容，非官方试题、未通过独立专业审核，不用于临床决策；存在考试口径及医学表述不确定性。发现问题请暂停该卡并反馈。",
+  "production_release_status": "blocked",
+  "source_queue_sha256": "aec5dc21a9c1c02a2fe68ff0094400ed5b0ef2428a0961b34284833532a81e86",
+  "counts": {
+    "facts": 50,
+    "cards": 50,
+    "distinct_candidate_ids": 27,
+    "by_section": {
+      "内科护理学": 28,
+      "外科护理学": 5,
+      "妇产科护理学": 9,
+      "儿科护理学": 6,
+      "基础护理学": 2
+    }
+  },
+  "sources": {
+    "NBK594492": {
+      "title": "Nursing Advanced Skills",
+      "license": "CC-BY-4.0-except-noted",
+      "attribution": "Nursing Advanced Skills by Chippewa Valley Technical College is licensed under a Creative Commons Attribution 4.0 International License, except where otherwise noted.",
+      "url": "https://www.ncbi.nlm.nih.gov/books/NBK594492/",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "adaptation": "Original concise Chinese study Q&A based on selected text; no source figures or full text included. Individual third-party exceptions not independently cleared."
+    },
+    "NBK613078": {
+      "title": "Health Alterations",
+      "license": "CC-BY-4.0-except-noted",
+      "attribution": "Health Alterations Copyright © by Chippewa Valley Technical College is licensed under a Creative Commons Attribution 4.0 International License, except where otherwise noted.",
+      "url": "https://www.ncbi.nlm.nih.gov/books/NBK613078/",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "adaptation": "Original concise Chinese study Q&A based on selected text; no source figures or full text included. Individual third-party exceptions not independently cleared."
+    },
+    "NBK615319": {
+      "title": "Nursing Health Promotion",
+      "license": "CC-BY-4.0-except-noted",
+      "attribution": "Nursing Health Promotion Copyright © 2025 by WisTech Open is licensed under a Creative Commons Attribution 4.0 International License, except where otherwise noted.",
+      "url": "https://www.ncbi.nlm.nih.gov/books/NBK615319/",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "adaptation": "Original concise Chinese study Q&A based on selected text; no source figures or full text included. Individual third-party exceptions not independently cleared."
+    },
+    "CN-WS-T-313-2019": {
+      "title": "医务人员手卫生规范 WS/T 313—2019",
+      "attribution": "中华人民共和国国家卫生健康委员会",
+      "url": "https://www.nhc.gov.cn/wjw/s9496/202002/e24a17ba548048d1a38cbbc87555acf2/files/1739782231283_63331.pdf",
+      "status_checked_on": "2026-12-10",
+      "status_url": "https://hbba.sacinfo.org.cn/stdDetail/398c70f93c177f34ccc9106a49af0c287789535c2f1b3ed97e6606b792c0ecb6",
+      "reuse_status": "private_short_original_study_paraphrase_only_public_reuse_not_cleared"
+    }
+  },
+  "facts": [
+    {
+      "id": "fact:hf-draft-ischemia",
+      "revision": 1,
+      "candidate_id": "203-p18-t1-r06-v2-c01",
+      "candidate_path": [
+        "内科护理学",
+        "三、循环系统疾病病人的护理",
+        "2.心力衰竭病人的护理",
+        "病因及发病机制"
+      ],
+      "requirement": "掌握",
+      "statement": "缺血可削弱心肌功能，影响心脏泵血。",
+      "evidence_refs": [
+        {
+          "source": "NBK613078",
+          "pages": [
+            543
+          ],
+          "locator": "5.8 Heart Failure",
+          "id": "ev-4ef1e5b16292f0d109d3c99e56ac03e7",
+          "body_sha256": "e888ad9e5a560c44ccaf9e229f30b980c851f8694c3c83bcc9d2038f91a0b341"
+        }
+      ],
+      "origin_record_sha256": "541e82e37e0a5226afed44bc69691f785a0e37608f14fa0e6867a46e00a97bb5",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:hf-draft-mi",
+      "revision": 1,
+      "candidate_id": "203-p18-t1-r06-v2-c01",
+      "candidate_path": [
+        "内科护理学",
+        "三、循环系统疾病病人的护理",
+        "2.心力衰竭病人的护理",
+        "病因及发病机制"
+      ],
+      "requirement": "掌握",
+      "statement": "梗死导致部分心肌组织死亡，削弱左心室泵血能力。",
+      "evidence_refs": [
+        {
+          "source": "NBK613078",
+          "pages": [
+            543
+          ],
+          "locator": "5.8 Heart Failure",
+          "id": "ev-4ef1e5b16292f0d109d3c99e56ac03e7",
+          "body_sha256": "e888ad9e5a560c44ccaf9e229f30b980c851f8694c3c83bcc9d2038f91a0b341"
+        }
+      ],
+      "origin_record_sha256": "94c1e043db346ed1f104b2f48935e2bcca0ae1b462752a75d23ddc24a5e119ca",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:hf-draft-hypertension",
+      "revision": 1,
+      "candidate_id": "203-p18-t1-r06-v2-c01",
+      "candidate_path": [
+        "内科护理学",
+        "三、循环系统疾病病人的护理",
+        "2.心力衰竭病人的护理",
+        "病因及发病机制"
+      ],
+      "requirement": "掌握",
+      "statement": "心脏长期克服较高血管阻力，心室可发生肥厚并逐渐出现泵血功能障碍。",
+      "evidence_refs": [
+        {
+          "source": "NBK613078",
+          "pages": [
+            543
+          ],
+          "locator": "5.8 Heart Failure",
+          "id": "ev-022bd15d77af358beae4cd37cf8ee11c",
+          "body_sha256": "e650a595948ddfcb5643b5d03061256b91e46d2a505a5beb145b6f709bccc458"
+        }
+      ],
+      "origin_record_sha256": "9684dd4b48a856cd6790168df21de0e737614bbe32a4208f860e248690e37c8e",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:hf-draft-valve",
+      "revision": 1,
+      "candidate_id": "203-p18-t1-r06-v2-c01",
+      "candidate_path": [
+        "内科护理学",
+        "三、循环系统疾病病人的护理",
+        "2.心力衰竭病人的护理",
+        "病因及发病机制"
+      ],
+      "requirement": "掌握",
+      "statement": "瓣膜狭窄导致血流受阻，或关闭不全导致血液反流。",
+      "evidence_refs": [
+        {
+          "source": "NBK613078",
+          "pages": [
+            544
+          ],
+          "locator": "5.8 Heart Failure",
+          "id": "ev-e99db95a74d29f5e8e083c78f6837cb0",
+          "body_sha256": "2b10429ac9a584b7e6d82af84535914cf066df7672e4206cee169eb821b2025c"
+        }
+      ],
+      "origin_record_sha256": "c41fae4ab4ba2b76de47e8e82b3c9ac29668506bb7a632697b9f6789a4a8d752",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:hf-draft-orthopnea",
+      "revision": 1,
+      "candidate_id": "203-p18-t1-r06-v2-c02",
+      "candidate_path": [
+        "内科护理学",
+        "三、循环系统疾病病人的护理",
+        "2.心力衰竭病人的护理",
+        "临床表现"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "平卧时出现或加重呼吸困难。",
+      "evidence_refs": [
+        {
+          "source": "NBK613078",
+          "pages": [
+            545
+          ],
+          "locator": "5.8 Heart Failure",
+          "id": "ev-cefbac5ad0b5615d5f1e7d0186f3d6bd",
+          "body_sha256": "08771d82a0229e165ea659fa31a2191b3638da73c4348c52f6da1923f8a01ae9"
+        }
+      ],
+      "origin_record_sha256": "39e1893f2a038fab84ae66b7319a4dd93201a4f5f39cdb92f138137de3ddef0c",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:hf-draft-rhf-edema",
+      "revision": 1,
+      "candidate_id": "203-p18-t1-r06-v2-c02",
+      "candidate_path": [
+        "内科护理学",
+        "三、循环系统疾病病人的护理",
+        "2.心力衰竭病人的护理",
+        "临床表现"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "下肢，尤其腿部及踝部。",
+      "evidence_refs": [
+        {
+          "source": "NBK613078",
+          "pages": [
+            545
+          ],
+          "locator": "5.8 Heart Failure",
+          "id": "ev-cefbac5ad0b5615d5f1e7d0186f3d6bd",
+          "body_sha256": "08771d82a0229e165ea659fa31a2191b3638da73c4348c52f6da1923f8a01ae9"
+        }
+      ],
+      "origin_record_sha256": "b443698ff9732c970a259c1189f41c1a12d8ce38bd6956998e55ec488ab25070",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:hf-draft-rhf-abdominal",
+      "revision": 1,
+      "candidate_id": "203-p18-t1-r06-v2-c02",
+      "candidate_path": [
+        "内科护理学",
+        "三、循环系统疾病病人的护理",
+        "2.心力衰竭病人的护理",
+        "临床表现"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "腹水、肝大。",
+      "evidence_refs": [
+        {
+          "source": "NBK613078",
+          "pages": [
+            545
+          ],
+          "locator": "5.8 Heart Failure",
+          "id": "ev-cefbac5ad0b5615d5f1e7d0186f3d6bd",
+          "body_sha256": "08771d82a0229e165ea659fa31a2191b3638da73c4348c52f6da1923f8a01ae9"
+        }
+      ],
+      "origin_record_sha256": "0ce44ffa72278a70772e806de5f73a0b384135614eb381513ec21ba754ad6fe7",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:hf-draft-jvd",
+      "revision": 1,
+      "candidate_id": "203-p18-t1-r06-v2-c02",
+      "candidate_path": [
+        "内科护理学",
+        "三、循环系统疾病病人的护理",
+        "2.心力衰竭病人的护理",
+        "临床表现"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "颈静脉怒张。",
+      "evidence_refs": [
+        {
+          "source": "NBK613078",
+          "pages": [
+            545
+          ],
+          "locator": "5.8 Heart Failure",
+          "id": "ev-cefbac5ad0b5615d5f1e7d0186f3d6bd",
+          "body_sha256": "08771d82a0229e165ea659fa31a2191b3638da73c4348c52f6da1923f8a01ae9"
+        }
+      ],
+      "origin_record_sha256": "57436fc3d40fce191ff76dcfd7a68c5a47389d77886f7f4310e7fb41a011994a",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:hf-draft-biventricular",
+      "revision": 1,
+      "candidate_id": "203-p18-t1-r06-v2-c02",
+      "candidate_path": [
+        "内科护理学",
+        "三、循环系统疾病病人的护理",
+        "2.心力衰竭病人的护理",
+        "临床表现"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "可以，部分患者可同时出现两侧心衰的表现。",
+      "evidence_refs": [
+        {
+          "source": "NBK613078",
+          "pages": [
+            544
+          ],
+          "locator": "5.8 Heart Failure",
+          "id": "ev-88008b9354f44f57b017d91034090776",
+          "body_sha256": "cc34923365d84a199efbdf8bbcc0f8af4a8182e37dea2aae3b1237f5b9ac5dd4"
+        }
+      ],
+      "origin_record_sha256": "6a85ffe89bf43e8314d3866900866cf69c9166fb340cac63b5a1b4e595da7543",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:cv-draft-sinus-origin",
+      "revision": 1,
+      "candidate_id": "203-p19-t1-r01-v2-c01",
+      "candidate_path": [
+        "内科护理学",
+        "三、循环系统疾病病人的护理",
+        "3.心律失常病人的护理",
+        "窦性心律失常"
+      ],
+      "requirement": "掌握",
+      "statement": "窦房结。",
+      "evidence_refs": [
+        {
+          "source": "NBK594492",
+          "pages": [
+            356
+          ],
+          "locator": "7.4 ECG Patterns and Dysrhythmias",
+          "id": "ev-866ccc2dac1711efe94d2dbdb9fd5bef",
+          "body_sha256": "ecf41ef2d4c6a5d251f616ca121ddbcbd5081771c955e02ef8ccba51fe14965d"
+        }
+      ],
+      "origin_record_sha256": "86a00239f20c3846493dfabf0e0d5ce6db668d541db033cf20775f2efe3ac2b5",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:cv-draft-sinus-fast-causes",
+      "revision": 1,
+      "candidate_id": "203-p19-t1-r01-v2-c01",
+      "candidate_path": [
+        "内科护理学",
+        "三、循环系统疾病病人的护理",
+        "3.心律失常病人的护理",
+        "窦性心律失常"
+      ],
+      "requirement": "掌握",
+      "statement": "运动、情绪应激、咖啡因等。",
+      "evidence_refs": [
+        {
+          "source": "NBK594492",
+          "pages": [
+            356
+          ],
+          "locator": "7.4 ECG Patterns and Dysrhythmias",
+          "id": "ev-56f61bfc857cae8f4a04e648b4960ca9",
+          "body_sha256": "84dbee0b10f318782e117c74e0d4bf24dddf99e9663050cfeae2cefd003f0f58"
+        }
+      ],
+      "origin_record_sha256": "8baea7b1a963f8e3f2cd35d8a02313bd71d7256e0d864d3e6fde3b21d470a532",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:cv-draft-pac-origin",
+      "revision": 1,
+      "candidate_id": "203-p19-t1-r01-v2-c03",
+      "candidate_path": [
+        "内科护理学",
+        "三、循环系统疾病病人的护理",
+        "3.心律失常病人的护理",
+        "心电图主要特征"
+      ],
+      "requirement": "掌握",
+      "statement": "心房内异位起搏点。",
+      "evidence_refs": [
+        {
+          "source": "NBK594492",
+          "pages": [
+            359
+          ],
+          "locator": "7.4 ECG Patterns and Dysrhythmias",
+          "id": "ev-d4b6c3e419519196bb7af2f3f29366fd",
+          "body_sha256": "645487f420fccfa427d7e35dffa14efa673076714a49a478385d35641b9db69f"
+        }
+      ],
+      "origin_record_sha256": "e3a1ad3d80b1b45707a0fd88216018cef0a0c463c4daf849b7f98796441112c6",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:cv-draft-pvc-origin",
+      "revision": 1,
+      "candidate_id": "203-p19-t1-r01-v2-c03",
+      "candidate_path": [
+        "内科护理学",
+        "三、循环系统疾病病人的护理",
+        "3.心律失常病人的护理",
+        "心电图主要特征"
+      ],
+      "requirement": "掌握",
+      "statement": "心室内异位起搏点。",
+      "evidence_refs": [
+        {
+          "source": "NBK594492",
+          "pages": [
+            362
+          ],
+          "locator": "7.4 ECG Patterns and Dysrhythmias",
+          "id": "ev-fdec0e17f2fdb12beb7266d5c8a4ea90",
+          "body_sha256": "53f4340e3f5f48f6d2101c0bf43dcda8b3a7dad4a239ab825e84873009d499ea"
+        }
+      ],
+      "origin_record_sha256": "d03968fc5bc3c4358603bba6547b1e3b980775d0fd1feea976bed4ece447b044",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:cv-draft-af-p-wave",
+      "revision": 1,
+      "candidate_id": "203-p19-t1-r01-v2-c07",
+      "candidate_path": [
+        "内科护理学",
+        "三、循环系统疾病病人的护理",
+        "3.心律失常病人的护理",
+        "心电图表现"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "通常没有正常、清晰的P波。",
+      "evidence_refs": [
+        {
+          "source": "NBK594492",
+          "pages": [
+            359
+          ],
+          "locator": "7.4 ECG Patterns and Dysrhythmias",
+          "id": "ev-fc3c2887801e8098badcac6239f7a433",
+          "body_sha256": "66d65180c79684f62711cfafdf5673f9ecdb7d547735d9064df36ab23a10190f"
+        }
+      ],
+      "origin_record_sha256": "e71e955fd10542eb592c0ef9650cdac7ee16c84f2f12713049ee6ac6ecc41dd8",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:cv-draft-af-rhythm",
+      "revision": 1,
+      "candidate_id": "203-p19-t1-r01-v2-c07",
+      "candidate_path": [
+        "内科护理学",
+        "三、循环系统疾病病人的护理",
+        "3.心律失常病人的护理",
+        "心电图表现"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "绝对不规则（irregularly irregular）。",
+      "evidence_refs": [
+        {
+          "source": "NBK594492",
+          "pages": [
+            359
+          ],
+          "locator": "7.4 ECG Patterns and Dysrhythmias",
+          "id": "ev-8dc472d5527671223f899e46083f4fbf",
+          "body_sha256": "76126b2d31089a47dbf2bc9a91cc57859b8193bf868c30b6a86f78290e5aa379"
+        },
+        {
+          "source": "NBK594492",
+          "pages": [
+            359
+          ],
+          "locator": "7.4 ECG Patterns and Dysrhythmias",
+          "id": "ev-fc3c2887801e8098badcac6239f7a433",
+          "body_sha256": "66d65180c79684f62711cfafdf5673f9ecdb7d547735d9064df36ab23a10190f"
+        }
+      ],
+      "origin_record_sha256": "438e70722f27f1e1c51ea9948e25e604f39f4d010c2cf4e8fc8ce85024d2f0d2",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:cv-draft-angina-mechanism",
+      "revision": 1,
+      "candidate_id": "203-p19-t1-r03-v2-c01",
+      "candidate_path": [
+        "内科护理学",
+        "三、循环系统疾病病人的护理",
+        "5.冠状动脉粥样硬化性心脏病病人的护理",
+        "病因和发病机制"
+      ],
+      "requirement": "掌握",
+      "statement": "冠状动脉供血不足，导致心肌缺血。",
+      "evidence_refs": [
+        {
+          "source": "NBK613078",
+          "pages": [
+            526
+          ],
+          "locator": "5.7 Coronary Artery Disease",
+          "id": "ev-81506d07c8a235329221f91c370abd49",
+          "body_sha256": "5d7821b2d0b2be750b00188f07f232be01208e6880be45095cf9ae8f7c8674af"
+        }
+      ],
+      "origin_record_sha256": "e33bfcbe6ca297430642971dce9e616e67903201e4c955798ac21eccb1b0c797",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:cv-draft-mi-necrosis",
+      "revision": 1,
+      "candidate_id": "203-p20-t1-r01-v2-c01",
+      "candidate_path": [
+        "内科护理学",
+        "三、循环系统疾病病人的护理",
+        "5.冠状动脉粥样硬化性心脏病病人的护理",
+        "病因和发病机制"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "梗死存在不可逆的心肌细胞死亡；短暂缺血可以不造成永久损伤。",
+      "evidence_refs": [
+        {
+          "source": "NBK613078",
+          "pages": [
+            529
+          ],
+          "locator": "5.7 Coronary Artery Disease",
+          "id": "ev-4039f77b6034b4717e1eacaaf23c7af4",
+          "body_sha256": "72df61c414a261e161c1bb2bf472d337f345e39b1a142d552c416716a0588e7e"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            530
+          ],
+          "locator": "5.7 Coronary Artery Disease",
+          "id": "ev-f94170772c3c5442e4551eb092c49036",
+          "body_sha256": "966fc1f91f05451ce1f97a3a7c49db77b27c50d2bc5e56d036d98c916300a758"
+        }
+      ],
+      "origin_record_sha256": "ee5f61e1d13a7d49de7ecafa50da77749c99b802e4fc8aae26c773d136b1f584",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:cv-draft-ht-primary",
+      "revision": 1,
+      "candidate_id": "203-p20-t1-r03-v2-c01",
+      "candidate_path": [
+        "内科护理学",
+        "三、循环系统疾病病人的护理",
+        "7.原发性高血压病人的护理",
+        "病因和发病机制"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "原发性高血压没有明确单一可识别病因；继发性高血压可由其他疾病或药物等导致。",
+      "evidence_refs": [
+        {
+          "source": "NBK613078",
+          "pages": [
+            511
+          ],
+          "locator": "5.5 Hypertension",
+          "id": "ev-bf5f6132360b373580fea59a01f69174",
+          "body_sha256": "403ed3d45f3e88ddcf2072d5c0d5193c3f5cb4962b4b8098d8bdca98d0056274"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            511
+          ],
+          "locator": "5.5 Hypertension",
+          "id": "ev-a28d222a3376739e79ec701f0e08e103",
+          "body_sha256": "d1bd54bad610a6b53b03edf3289650bb93edc5270828783bd22d07bdc7c281ea"
+        }
+      ],
+      "origin_record_sha256": "66e5a6e99792de8404cee8c20fc6740449850dae3e7b16e0e0a99f6af4931146",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:cv-draft-ht-silent",
+      "revision": 1,
+      "candidate_id": "203-p20-t1-r03-v2-c02",
+      "candidate_path": [
+        "内科护理学",
+        "三、循环系统疾病病人的护理",
+        "7.原发性高血压病人的护理",
+        "临床表现"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "不能，许多高血压患者无明显症状。",
+      "evidence_refs": [
+        {
+          "source": "NBK613078",
+          "pages": [
+            512
+          ],
+          "locator": "5.5 Hypertension",
+          "id": "ev-3f5f678cf89ac08cbf18a956b3a07472",
+          "body_sha256": "09811acba9b5874f3a73d1477da65048381b090c17f259a902e1327edb2be48c"
+        }
+      ],
+      "origin_record_sha256": "0120031e9bfff22b9e8028047cac6bab919fe49be7d86653852d06b9fad46cbc",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:web-20261210-copd-airflow",
+      "revision": 2,
+      "candidate_id": "203-p17-t1-r04-v2-c01",
+      "candidate_path": [
+        "内科护理学",
+        "二、呼吸系统疾病病人的护理",
+        "4.慢性支气管炎和阻塞性肺气肿病人的护理",
+        "病因及发病机制"
+      ],
+      "requirement": "掌握",
+      "statement": "持续的气流受限。",
+      "evidence_refs": [
+        {
+          "source": "NBK613078",
+          "pages": [
+            686
+          ],
+          "locator": "6.6 COPD",
+          "id": "med-ev-ad05099706be7945bf7cc35964bd4961",
+          "body_sha256": "d4b1ea5708dd532930a85188b45aff6f0a3ed458500c7577e0127a538eb0d100"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            686
+          ],
+          "locator": "6.6 COPD",
+          "id": "med-ev-241b2ecb9c6fc19562a6c10c7cebff48",
+          "body_sha256": "0c1f7c640c3f69d579e0e75ae80589fe881a9b6b8bd0cdf67b6cd0cdb2153e73"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            686
+          ],
+          "locator": "6.6 COPD",
+          "id": "med-ev-c674bf03ffa7592c74c2b89f7e846653",
+          "body_sha256": "ec9b57766adf6c3ff4829381c58df894d60266fa9d8d00a43585c76ce7677924"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            686
+          ],
+          "locator": "6.6 COPD",
+          "id": "med-ev-8723b68ef46cc2ddbf423d53ab997e90",
+          "body_sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            686
+          ],
+          "locator": "6.6 COPD",
+          "id": "med-ev-2978516a281eb4d16f30b4f5935d4087",
+          "body_sha256": "87e019a6abf78162c6590514e7a7677c557855221b2d5025e1bc626c2f06c3ed"
+        }
+      ],
+      "origin_record_sha256": "0153540a67d236668e435270de0a4adf2361dae1603152b85bdcf7001ae74cb7",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:web-20261210-copd-smoking",
+      "revision": 2,
+      "candidate_id": "203-p17-t1-r04-v2-c01",
+      "candidate_path": [
+        "内科护理学",
+        "二、呼吸系统疾病病人的护理",
+        "4.慢性支气管炎和阻塞性肺气肿病人的护理",
+        "病因及发病机制"
+      ],
+      "requirement": "掌握",
+      "statement": "吸烟。",
+      "evidence_refs": [
+        {
+          "source": "NBK613078",
+          "pages": [
+            686
+          ],
+          "locator": "6.6 COPD",
+          "id": "med-ev-ad05099706be7945bf7cc35964bd4961",
+          "body_sha256": "d4b1ea5708dd532930a85188b45aff6f0a3ed458500c7577e0127a538eb0d100"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            686
+          ],
+          "locator": "6.6 COPD",
+          "id": "med-ev-241b2ecb9c6fc19562a6c10c7cebff48",
+          "body_sha256": "0c1f7c640c3f69d579e0e75ae80589fe881a9b6b8bd0cdf67b6cd0cdb2153e73"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            686
+          ],
+          "locator": "6.6 COPD",
+          "id": "med-ev-c674bf03ffa7592c74c2b89f7e846653",
+          "body_sha256": "ec9b57766adf6c3ff4829381c58df894d60266fa9d8d00a43585c76ce7677924"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            686
+          ],
+          "locator": "6.6 COPD",
+          "id": "med-ev-8723b68ef46cc2ddbf423d53ab997e90",
+          "body_sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            686
+          ],
+          "locator": "6.6 COPD",
+          "id": "med-ev-2978516a281eb4d16f30b4f5935d4087",
+          "body_sha256": "87e019a6abf78162c6590514e7a7677c557855221b2d5025e1bc626c2f06c3ed"
+        }
+      ],
+      "origin_record_sha256": "06b3f91ab62a3cec653d53372a457a518dfc0a8a3a44517287abc8c0729dedf5",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:web-20261210-copd-emphysema",
+      "revision": 2,
+      "candidate_id": "203-p17-t1-r04-v2-c01",
+      "candidate_path": [
+        "内科护理学",
+        "二、呼吸系统疾病病人的护理",
+        "4.慢性支气管炎和阻塞性肺气肿病人的护理",
+        "病因及发病机制"
+      ],
+      "requirement": "掌握",
+      "statement": "肺组织弹性回缩能力下降，呼气时容易发生气体潴留。",
+      "evidence_refs": [
+        {
+          "source": "NBK613078",
+          "pages": [
+            686
+          ],
+          "locator": "6.6 COPD",
+          "id": "med-ev-8723b68ef46cc2ddbf423d53ab997e90",
+          "body_sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            686
+          ],
+          "locator": "6.6 COPD",
+          "id": "med-ev-2978516a281eb4d16f30b4f5935d4087",
+          "body_sha256": "87e019a6abf78162c6590514e7a7677c557855221b2d5025e1bc626c2f06c3ed"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            686
+          ],
+          "locator": "6.6 COPD",
+          "id": "med-ev-bd09cee9b1e7832e5bd877099c8f8060",
+          "body_sha256": "f9171ea4f49dd93ea180a53eade835d0a419dbae5d72138bf014ad8f4d03a952"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            686
+          ],
+          "locator": "6.6 COPD",
+          "id": "med-ev-5e51e9db721a934cae3f630d91782e21",
+          "body_sha256": "f8dcebe9a7e6c2600f22bd3f68c6885dfabca13f9d1e847b03978e2a53aebd69"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            686
+          ],
+          "locator": "6.6 COPD",
+          "id": "med-ev-dfe8090a7de5d7ae3d057a31bdc3d589",
+          "body_sha256": "1a00c0c72eb7a851aa5b066393eab5e43fe5e9ef38d30dae348ee8d79276e065"
+        }
+      ],
+      "origin_record_sha256": "282e58b884a96387086104ef005df64feda34a442f8dc47a3501207b0eb6b014",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:web-20261210-dm-type1",
+      "revision": 2,
+      "candidate_id": "203-p23-t1-r06-v2-c01",
+      "candidate_path": [
+        "内科护理学",
+        "七、内分泌代谢性疾病病人的护理",
+        "3.糖尿病病人的护理",
+        "病因和发病机制"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "胰岛β细胞受到破坏，导致胰岛素绝对不足。",
+      "evidence_refs": [
+        {
+          "source": "NBK613078",
+          "pages": [
+            795
+          ],
+          "locator": "7.5 Diabetes Mellitus",
+          "id": "med-ev-f5267a760b146aa6a6a4b3a4339e211c",
+          "body_sha256": "0c1f7c640c3f69d579e0e75ae80589fe881a9b6b8bd0cdf67b6cd0cdb2153e73"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            795
+          ],
+          "locator": "7.5 Diabetes Mellitus",
+          "id": "med-ev-e67388d94fee7916a2735adec3595903",
+          "body_sha256": "b0ad614186785ad2bb1b10a7e63c9ffeb46f41e4f2bb857b9e7947c10ffb335c"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            795
+          ],
+          "locator": "7.5 Diabetes Mellitus",
+          "id": "med-ev-4bc166d2be8041dc1c8b619b274c4503",
+          "body_sha256": "991b39532ea3d4526ae512c0a516d8607a4a001d8ca9dc3f54420a6d857d67f9"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            795
+          ],
+          "locator": "7.5 Diabetes Mellitus",
+          "id": "med-ev-3c11f8bb208b3d9c3e7d77f4c7066173",
+          "body_sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            795
+          ],
+          "locator": "7.5 Diabetes Mellitus",
+          "id": "med-ev-cd3378b7f43b0a0eb3fc1095b7cb805c",
+          "body_sha256": "9183da18f87163d6cc577b0750555870cfd94b2b41aed204b3be7e2c95941091"
+        }
+      ],
+      "origin_record_sha256": "5cddb6c6aecef406353daed07aad321b99ee99d0d4a7850c3216f89dc9e89bce",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:web-20261210-dm-type2",
+      "revision": 2,
+      "candidate_id": "203-p23-t1-r06-v2-c01",
+      "candidate_path": [
+        "内科护理学",
+        "七、内分泌代谢性疾病病人的护理",
+        "3.糖尿病病人的护理",
+        "病因和发病机制"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "胰岛素抵抗和/或胰岛素分泌不足。",
+      "evidence_refs": [
+        {
+          "source": "NBK613078",
+          "pages": [
+            795
+          ],
+          "locator": "7.5 Diabetes Mellitus",
+          "id": "med-ev-f5267a760b146aa6a6a4b3a4339e211c",
+          "body_sha256": "0c1f7c640c3f69d579e0e75ae80589fe881a9b6b8bd0cdf67b6cd0cdb2153e73"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            795
+          ],
+          "locator": "7.5 Diabetes Mellitus",
+          "id": "med-ev-e67388d94fee7916a2735adec3595903",
+          "body_sha256": "b0ad614186785ad2bb1b10a7e63c9ffeb46f41e4f2bb857b9e7947c10ffb335c"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            795
+          ],
+          "locator": "7.5 Diabetes Mellitus",
+          "id": "med-ev-4bc166d2be8041dc1c8b619b274c4503",
+          "body_sha256": "991b39532ea3d4526ae512c0a516d8607a4a001d8ca9dc3f54420a6d857d67f9"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            795
+          ],
+          "locator": "7.5 Diabetes Mellitus",
+          "id": "med-ev-3c11f8bb208b3d9c3e7d77f4c7066173",
+          "body_sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            795
+          ],
+          "locator": "7.5 Diabetes Mellitus",
+          "id": "med-ev-cd3378b7f43b0a0eb3fc1095b7cb805c",
+          "body_sha256": "9183da18f87163d6cc577b0750555870cfd94b2b41aed204b3be7e2c95941091"
+        }
+      ],
+      "origin_record_sha256": "d30ad95bae0b31d8fa03046b71e0b4bdc7182eac84eb0e147511853e6303801e",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:web-20261210-dm-dka",
+      "revision": 2,
+      "candidate_id": "203-p23-t1-r06-v2-c02",
+      "candidate_path": [
+        "内科护理学",
+        "七、内分泌代谢性疾病病人的护理",
+        "3.糖尿病病人的护理",
+        "临床表现"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "酮体。",
+      "evidence_refs": [
+        {
+          "source": "NBK613078",
+          "pages": [
+            801
+          ],
+          "locator": "7.5 Diabetes Mellitus",
+          "id": "med-ev-7f01f6426e1aa897605ac9a79a3932b2",
+          "body_sha256": "8cde24e868c7a64d07d4eda87e475700e38ec1836e435589547f855c0c6c028f"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            801
+          ],
+          "locator": "7.5 Diabetes Mellitus",
+          "id": "med-ev-10f60f50f0a2fb799000e3e3b6e251a4",
+          "body_sha256": "a37993fea7bf5fe32693d7d26543451ba024939d2b5c2f61397a0f27f882f08a"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            801
+          ],
+          "locator": "7.5 Diabetes Mellitus",
+          "id": "med-ev-fc8ebde82932688813405aaca0ce9931",
+          "body_sha256": "e9e93e43a06e0207577f1c2856c62ba331039632711e1ce3c99a9ef1ef45ae1d"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            801
+          ],
+          "locator": "7.5 Diabetes Mellitus",
+          "id": "med-ev-bc5f549b64cc47952811c4ffe15dbd30",
+          "body_sha256": "11a08bb4cb2fcdf3542213b463ebfbe6ef7d26ef3954b50d5e48e60946c9a92d"
+        }
+      ],
+      "origin_record_sha256": "f56ff7089ebb0eaab08594206d83a866b77a4089d36a29d72027da9439c1e882",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:web-20261210-thyroid-hyper",
+      "revision": 2,
+      "candidate_id": "203-p23-t1-r05-v2-c01",
+      "candidate_path": [
+        "内科护理学",
+        "七、内分泌代谢性疾病病人的护理",
+        "2.甲状腺功能亢进症病人的护理",
+        "病因和发病机制"
+      ],
+      "requirement": "了解",
+      "statement": "甲状腺激素过多。",
+      "evidence_refs": [
+        {
+          "source": "NBK613078",
+          "pages": [
+            838
+          ],
+          "locator": "7.6 Thyroid Disorders",
+          "id": "med-ev-107350daef89ff69000a7cf76e380d43",
+          "body_sha256": "772de5106d0b7b4a19824283a94cb0219d1f2b6c6fab6e13283aa26628ec2454"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            838
+          ],
+          "locator": "7.6 Thyroid Disorders",
+          "id": "med-ev-3dfa31cb59f3dbc5252bc0ec1a48403b",
+          "body_sha256": "e40b134c57f92605f63c7995e82489c982a977536e1c7046f9514de4f1d5e728"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            838
+          ],
+          "locator": "7.6 Thyroid Disorders",
+          "id": "med-ev-b9173e8c0cf1762db9bb09becd282b9f",
+          "body_sha256": "c6c7375d197cf80eb767e184af4da83b178e74fefff0c0e968a62efb8e2906a0"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            838
+          ],
+          "locator": "7.6 Thyroid Disorders",
+          "id": "med-ev-f85f64cf655be9e3da36fb35bd42b3fe",
+          "body_sha256": "0c1f7c640c3f69d579e0e75ae80589fe881a9b6b8bd0cdf67b6cd0cdb2153e73"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            838
+          ],
+          "locator": "7.6 Thyroid Disorders",
+          "id": "med-ev-46177eeab443b36de137c81d076e4d0c",
+          "body_sha256": "2c85314df3551030fc411a5474e93f19d4fe0c7abab6ed17a5ab52021d9809e3"
+        }
+      ],
+      "origin_record_sha256": "ed36f426bc0996470ec27ea61ac0a8ab98da2e739be941ff3011a40dc1ad9bb5",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:web-20261210-pud-causes",
+      "revision": 2,
+      "candidate_id": "203-p21-t1-r03-v2-c01",
+      "candidate_path": [
+        "内科护理学",
+        "四、消化系统疾病病人的护理",
+        "3.消化性溃疡病人的护理",
+        "病因和发病机制"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "幽门螺杆菌感染和非甾体抗炎药使用。",
+      "evidence_refs": [
+        {
+          "source": "NBK613078",
+          "pages": [
+            1441
+          ],
+          "locator": "11.10 Peptic Ulcer Disease",
+          "id": "med-ev-d390aa777ba5d497385fae1cc00b6404",
+          "body_sha256": "f9511edac59d46d6f6eadf163d38a64da088f7f201ef08764a57ae5fcb32e6f3"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            1441
+          ],
+          "locator": "11.10 Peptic Ulcer Disease",
+          "id": "med-ev-972bdc0ce131e346709eb3ef4a498f01",
+          "body_sha256": "d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            1441
+          ],
+          "locator": "11.10 Peptic Ulcer Disease",
+          "id": "med-ev-0c072a4dfebbcf13748f8dc192ea50b9",
+          "body_sha256": "3a078433cc68598858956715748609bbb33e3f76e3cc107db106af530c91f4f5"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            1441
+          ],
+          "locator": "11.10 Peptic Ulcer Disease",
+          "id": "med-ev-2bf5b0e143dc7bfe134f58a679cccab6",
+          "body_sha256": "4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            1441
+          ],
+          "locator": "11.10 Peptic Ulcer Disease",
+          "id": "med-ev-7d77fc43948a4d579db9c6b6348b3954",
+          "body_sha256": "34ba8e02a76970f32e62d6acdf31c7249966ca9994cd7f917e054a0b6ee9cb8b"
+        }
+      ],
+      "origin_record_sha256": "a88ced900b280c56fc265ef1fdcfa91f8cbf2cccee406f42d166586e13dae97f",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:web-20261210-pud-breath",
+      "revision": 2,
+      "candidate_id": "203-p21-t1-r03-v2-c03",
+      "candidate_path": [
+        "内科护理学",
+        "四、消化系统疾病病人的护理",
+        "3.消化性溃疡病人的护理",
+        "辅助检查"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "分解尿素。",
+      "evidence_refs": [
+        {
+          "source": "NBK613078",
+          "pages": [
+            1444
+          ],
+          "locator": "11.10 Peptic Ulcer Disease",
+          "id": "med-ev-ca16dec4eeee9181c8ef2fc2c10b536f",
+          "body_sha256": "efdf83f5c1dbaeb07d480f7fc3c53a128cee25134f9ec257e87c8c7c8703ab22"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            1444
+          ],
+          "locator": "11.10 Peptic Ulcer Disease",
+          "id": "med-ev-52867a32a938d8880d0a7c012cb760ea",
+          "body_sha256": "f638bdb1f5deaff574a4ed6b97d143befe8a5029c73d7025cbfa0b0db53eb581"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            1444
+          ],
+          "locator": "11.10 Peptic Ulcer Disease",
+          "id": "med-ev-756f3b662f5eebc3d90f37b740407355",
+          "body_sha256": "502c11408e996cddc2bbbbae83e4ede0b71b2d750e5847bd599a1a5645ddbad2"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            1444
+          ],
+          "locator": "11.10 Peptic Ulcer Disease",
+          "id": "med-ev-966d9e18b0ad32eb9c46de3f8de88bfc",
+          "body_sha256": "acf4c60a4e60feca1477b73559382c9d2e7925918d61391d1b57e3f5ba20b7df"
+        },
+        {
+          "source": "NBK613078",
+          "pages": [
+            1444
+          ],
+          "locator": "11.10 Peptic Ulcer Disease",
+          "id": "med-ev-15a9e6233afe8f08e85c0672bdfa31e2",
+          "body_sha256": "da77bc5306020a4a79d60040923fba6d76eca5b44d5682fa52a7b2f770c0a41c"
+        }
+      ],
+      "origin_record_sha256": "4e47e70100aa717251db7d4bc4d6272c5b3cc170d5fdc311bcaf529d3a99628f",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:multi-20261210-fracture-compartment",
+      "revision": 1,
+      "candidate_id": "203-p39-t1-r06-v2-c04",
+      "candidate_path": [
+        "外科护理学",
+        "四十二、骨与关节损伤病人的护理",
+        "1.骨折概述",
+        "骨折的并发症"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "筋膜室内压力升高，妨碍组织灌注，可能导致缺血和组织损伤。",
+      "evidence_refs": [
+        {
+          "source": "NBK613078",
+          "pages": [
+            1252
+          ],
+          "locator": "10.6 Fracture",
+          "id": "multi-ev-2d7c58df30247ad6266e02704c78a49b",
+          "body_sha256": "f607a9179ce52d732cd2d5a39c089d68ccb34bfb5584bcd1234141e65a89f88a"
+        }
+      ],
+      "origin_record_sha256": "88a6183b4165c9aaaec25b6866a8b894a98962b0bfb1e288f82215a5531786e3",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:multi-20261210-fracture-fixation",
+      "revision": 1,
+      "candidate_id": "203-p39-t1-r06-v2-c07",
+      "candidate_path": [
+        "外科护理学",
+        "四十二、骨与关节损伤病人的护理",
+        "1.骨折概述",
+        "治疗要点"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "维持复位后骨折端的位置，为愈合提供稳定条件。",
+      "evidence_refs": [
+        {
+          "source": "NBK613078",
+          "pages": [
+            1259
+          ],
+          "locator": "10.6 Fracture",
+          "id": "multi-ev-7c790ac87f542fb010c9422b628a6a85",
+          "body_sha256": "7806747f3f294f4d5542d48e6b919eda02a09e325f7dd345a2c15cd992c1520d"
+        }
+      ],
+      "origin_record_sha256": "44848f09c418288dc1b142b74842a29daa694d83540005e8a8d2ca5e3624a20e",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:multi-20261210-preg-uterus",
+      "revision": 1,
+      "candidate_id": "203-p43-t1-r08-v2-c01",
+      "candidate_path": [
+        "妇产科护理学",
+        "二、妊娠期妇女的护理",
+        "2.妊娠期母体变化",
+        "生理变化"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "容纳逐渐发育的胎儿、胎盘及羊水。",
+      "evidence_refs": [
+        {
+          "source": "NBK615319",
+          "pages": [
+            969
+          ],
+          "locator": "9.4 Anatomical, Physiological, and Psychological Changes During Pregnancy",
+          "id": "multi-ev-21c87a7c75aeeab78766deed405ff336",
+          "body_sha256": "045464c05c13603882b377dad0e9d5467d16c5ac07180d322fa4d2e031622a2f"
+        }
+      ],
+      "origin_record_sha256": "b6edfc72d496343a02d6d57bea5d901c8e033171b3d317857ce8b739ae6a7b86",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:multi-20261210-preg-blood-volume",
+      "revision": 1,
+      "candidate_id": "203-p43-t1-r08-v2-c01",
+      "candidate_path": [
+        "妇产科护理学",
+        "二、妊娠期妇女的护理",
+        "2.妊娠期母体变化",
+        "生理变化"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "均增加。",
+      "evidence_refs": [
+        {
+          "source": "NBK615319",
+          "pages": [
+            974
+          ],
+          "locator": "9.4 Anatomical, Physiological, and Psychological Changes During Pregnancy",
+          "id": "multi-ev-58f7430356e2a2631121781cd7189441",
+          "body_sha256": "dfadfba68e14dbc8d1214bea4c78e3767438a0f596c754a5f9fd4df7ff66820b"
+        }
+      ],
+      "origin_record_sha256": "818f3afadf62cddf784d5e4d40442df456a988c1c8c796f57ddbf06692b34d1c",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:multi-20261210-preg-hemodilution",
+      "revision": 1,
+      "candidate_id": "203-p43-t1-r08-v2-c01",
+      "candidate_path": [
+        "妇产科护理学",
+        "二、妊娠期妇女的护理",
+        "2.妊娠期母体变化",
+        "生理变化"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "血浆容量增加相对于红细胞增加更显著，导致血细胞比容下降。",
+      "evidence_refs": [
+        {
+          "source": "NBK615319",
+          "pages": [
+            977
+          ],
+          "locator": "9.4 Anatomical, Physiological, and Psychological Changes During Pregnancy",
+          "id": "multi-ev-c284a7a5eed58d9b55b411a930aedd66",
+          "body_sha256": "6cdc4985bb2b114fa654a63f78606d50d9f8a6994a850f3c2793339788f5f57a"
+        }
+      ],
+      "origin_record_sha256": "a3c338edb8b26df24a33e7299032a09d5a764e6f16d5937906319b3b9736ae38",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:multi-20261210-preg-diaphragm",
+      "revision": 1,
+      "candidate_id": "203-p43-t1-r08-v2-c01",
+      "candidate_path": [
+        "妇产科护理学",
+        "二、妊娠期妇女的护理",
+        "2.妊娠期母体变化",
+        "生理变化"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "膈肌抬高。",
+      "evidence_refs": [
+        {
+          "source": "NBK615319",
+          "pages": [
+            976
+          ],
+          "locator": "9.4 Anatomical, Physiological, and Psychological Changes During Pregnancy",
+          "id": "multi-ev-6d5a578d7c32d1867a842ebd11b9f1dc",
+          "body_sha256": "43e65c0346f16acf77655fa65856d8650250f01b838254fc896ae48f4ccbf100"
+        }
+      ],
+      "origin_record_sha256": "abe92571376c10b0a0256c8310e998d637d563aa6dd2cd689ea4702217da3f7b",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:multi-20261210-preg-gfr",
+      "revision": 1,
+      "candidate_id": "203-p43-t1-r08-v2-c01",
+      "candidate_path": [
+        "妇产科护理学",
+        "二、妊娠期妇女的护理",
+        "2.妊娠期母体变化",
+        "生理变化"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "升高。",
+      "evidence_refs": [
+        {
+          "source": "NBK615319",
+          "pages": [
+            980
+          ],
+          "locator": "9.4 Anatomical, Physiological, and Psychological Changes During Pregnancy",
+          "id": "multi-ev-1ac8ec0003567273976e873c02298668",
+          "body_sha256": "57b6e96885dd2021a701cbc51ef9fa0a445e7135f745d22072085768b538c6ba"
+        }
+      ],
+      "origin_record_sha256": "814c4b24f6eac41dbc90af8ff49202f495eff26baaa8f7e818e19f8ec62f20bd",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:multi-20261210-postpartum-involution",
+      "revision": 1,
+      "candidate_id": "203-p44-t1-r03-v2-c01",
+      "candidate_path": [
+        "妇产科护理学",
+        "四、产褥期妇女的护理",
+        "1.产褥期母体变化",
+        "产褥期妇女的生理调适"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "子宫逐步缩小并恢复至孕前大小的过程。",
+      "evidence_refs": [
+        {
+          "source": "NBK615319",
+          "pages": [
+            1434
+          ],
+          "locator": "11.2 Postpartum Physiological Adaptations",
+          "id": "multi-ev-b3108e89390687b44fa097b3bb215833",
+          "body_sha256": "cb224540d9ad9f509255514febf190dc135792c1eab620b9607b7292f424c029"
+        },
+        {
+          "source": "NBK615319",
+          "pages": [
+            1434
+          ],
+          "locator": "11.2 Postpartum Physiological Adaptations",
+          "id": "multi-ev-52da3292246f237971fb57d60a82288f",
+          "body_sha256": "70ab0fb25f1d25fe72cae3f132600f87c8a5c779a61af425adc469b8f9d7ebef"
+        },
+        {
+          "source": "NBK615319",
+          "pages": [
+            1435
+          ],
+          "locator": "11.2 Postpartum Physiological Adaptations",
+          "id": "multi-ev-20bf99c515e093d8cf1785267186d193",
+          "body_sha256": "5f0a667cbf6d1150133ceecd3cf43c02810fc2559c824d1ce7679270365b2359"
+        }
+      ],
+      "origin_record_sha256": "5c7059b8d62a01bc5fb71589d9e97c3f0b446dd296b1b3f37786c47a84241066",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:multi-20261210-postpartum-lochia",
+      "revision": 1,
+      "candidate_id": "203-p44-t1-r03-v2-c01",
+      "candidate_path": [
+        "妇产科护理学",
+        "四、产褥期妇女的护理",
+        "1.产褥期母体变化",
+        "产褥期妇女的生理调适"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "血性恶露、浆液性恶露、白色恶露。",
+      "evidence_refs": [
+        {
+          "source": "NBK615319",
+          "pages": [
+            1436
+          ],
+          "locator": "11.2 Postpartum Physiological Adaptations",
+          "id": "multi-ev-a9f3f4ee4592f34c8814b2d8a2f77452",
+          "body_sha256": "e45027c5ab5810fad0d55e2df98f7688e6d62bdd1654abe168a4ef9d24b4b89b"
+        },
+        {
+          "source": "NBK615319",
+          "pages": [
+            1436
+          ],
+          "locator": "11.2 Postpartum Physiological Adaptations",
+          "id": "multi-ev-78fc4eb160c21171a3f107830f6029e6",
+          "body_sha256": "2fafb26ef078c4160d0dc7b81e787181dd32fcaa09146a007c8a7c84ed4b0c5b"
+        }
+      ],
+      "origin_record_sha256": "fad440ac7246756056907455a4c305431483999cc2086a79b051250f7dabcd5a",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:multi-20261210-postpartum-prolactin",
+      "revision": 1,
+      "candidate_id": "203-p44-t1-r03-v2-c01",
+      "candidate_path": [
+        "妇产科护理学",
+        "四、产褥期妇女的护理",
+        "1.产褥期母体变化",
+        "产褥期妇女的生理调适"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "催乳素。",
+      "evidence_refs": [
+        {
+          "source": "NBK615319",
+          "pages": [
+            1439
+          ],
+          "locator": "11.2 Postpartum Physiological Adaptations",
+          "id": "multi-ev-1c52d6990b219a13ccb9b5c7a24d6928",
+          "body_sha256": "51f23a9e5f1e82a97efa2e36ab736cf6b35d527990bc6781bac517894ea0348c"
+        }
+      ],
+      "origin_record_sha256": "033ea1ea1691e3768099cf7e8f7e69940e02ec81a2eee42753bfd9e9cdd5fb7c",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:multi-20261210-postpartum-letdown",
+      "revision": 1,
+      "candidate_id": "203-p44-t1-r03-v2-c01",
+      "candidate_path": [
+        "妇产科护理学",
+        "四、产褥期妇女的护理",
+        "1.产褥期母体变化",
+        "产褥期妇女的生理调适"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "催产素。",
+      "evidence_refs": [
+        {
+          "source": "NBK615319",
+          "pages": [
+            1441
+          ],
+          "locator": "11.2 Postpartum Physiological Adaptations",
+          "id": "multi-ev-a101bef03654fcefb2c3720c2ff39c96",
+          "body_sha256": "ad82d21ae088f55e4a7367b853cdd3e621589ce72c5d52fe0c8fbff5e03ee09e"
+        },
+        {
+          "source": "NBK615319",
+          "pages": [
+            1441
+          ],
+          "locator": "11.2 Postpartum Physiological Adaptations",
+          "id": "multi-ev-327780d9959c23de24c49bb8a0efb668",
+          "body_sha256": "100c32d2f1303a3ef803259ffdb4607b4757f698b1ee55307366041a799cf8b1"
+        }
+      ],
+      "origin_record_sha256": "e21eaa680af99fefd7a56960754f72fb099c63a5622aef35cfd121d6773d110c",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:multi-20261210-peds-growth",
+      "revision": 1,
+      "candidate_id": "203-p53-t1-r04-v2-c01",
+      "candidate_path": [
+        "儿科护理学",
+        "二、小儿保健",
+        "2.生长发育",
+        "小儿生长发育的规律"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "身体尺寸增加，例如身高、体重及头围增长。",
+      "evidence_refs": [
+        {
+          "source": "NBK615319",
+          "pages": [
+            1748
+          ],
+          "locator": "13.3 Stages of Child Development",
+          "id": "multi-ev-b79be24c81e49dcdb83a2a8d0c817856",
+          "body_sha256": "ddbf3b0e298859f84110a5fa9c9d752b7d7b54ad701f752738d730b0eafacbe3"
+        }
+      ],
+      "origin_record_sha256": "80751d7888d8d694cc0303c82a60e218bd781b2355412946ccf77ccc6b9e7243",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:multi-20261210-peds-measurements",
+      "revision": 1,
+      "candidate_id": "203-p53-t1-r04-v2-c03",
+      "candidate_path": [
+        "儿科护理学",
+        "二、小儿保健",
+        "2.生长发育",
+        "小儿体格生长常用指标及其意义"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "体重、身长或身高以及头围。",
+      "evidence_refs": [
+        {
+          "source": "NBK615319",
+          "pages": [
+            1798
+          ],
+          "locator": "13.4 Nursing and Medical Care for the Developing Child",
+          "id": "multi-ev-366f9ebf9ad920e803ccfb39535ce87c",
+          "body_sha256": "4c11a7c8c410d8dbee155b9d4a9beb1d419e25dbff4c05aba5844c32d8324f00"
+        }
+      ],
+      "origin_record_sha256": "6127cd5b12fb47d218bf52096a1945621b749760ca460082c6d6fcab5a1a5a9d",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:multi-20261210-peds-gross",
+      "revision": 1,
+      "candidate_id": "203-p53-t1-r04-v2-c04",
+      "candidate_path": [
+        "儿科护理学",
+        "二、小儿保健",
+        "2.生长发育",
+        "小儿感觉运动功能的发育"
+      ],
+      "requirement": "掌握",
+      "statement": "粗大运动发育。",
+      "evidence_refs": [
+        {
+          "source": "NBK615319",
+          "pages": [
+            1801
+          ],
+          "locator": "13.4 Nursing and Medical Care for the Developing Child",
+          "id": "multi-ev-6cc42fee7fb9bd6ae5524930c85e943e",
+          "body_sha256": "9def4b831585c228130619d2f0765a68d5b0ef9ca19f189faa36baf310a5af0d"
+        }
+      ],
+      "origin_record_sha256": "18921a1f2a9595e227f06113fc07dbb9e1057a9671f97c5af84b5e2340a438b1",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:multi-20261210-peds-fine",
+      "revision": 1,
+      "candidate_id": "203-p53-t1-r04-v2-c04",
+      "candidate_path": [
+        "儿科护理学",
+        "二、小儿保健",
+        "2.生长发育",
+        "小儿感觉运动功能的发育"
+      ],
+      "requirement": "掌握",
+      "statement": "精细运动发育。",
+      "evidence_refs": [
+        {
+          "source": "NBK615319",
+          "pages": [
+            1801
+          ],
+          "locator": "13.4 Nursing and Medical Care for the Developing Child",
+          "id": "multi-ev-6cc42fee7fb9bd6ae5524930c85e943e",
+          "body_sha256": "9def4b831585c228130619d2f0765a68d5b0ef9ca19f189faa36baf310a5af0d"
+        },
+        {
+          "source": "NBK615319",
+          "pages": [
+            1767
+          ],
+          "locator": "13.3 Stages of Child Development",
+          "id": "multi-ev-1c60f4d9ff75d19d6e23e781e72b8d02",
+          "body_sha256": "91477839995e9d575af1e68107efec27079d35d5330da5967c53e0372e08dd5e"
+        }
+      ],
+      "origin_record_sha256": "b4d75f137af75ae3fe2cbfb97e2f77b825cbd50296373924c6c8275da8dce136",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:multi-20261210-peds-percentile",
+      "revision": 1,
+      "candidate_id": "203-p53-t1-r04-v2-c03",
+      "candidate_path": [
+        "儿科护理学",
+        "二、小儿保健",
+        "2.生长发育",
+        "小儿体格生长常用指标及其意义"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "儿童体格测量值相对于同年龄、同性别人群参考分布的位置。",
+      "evidence_refs": [
+        {
+          "source": "NBK615319",
+          "pages": [
+            1798
+          ],
+          "locator": "13.4 Nursing and Medical Care for the Developing Child",
+          "id": "multi-ev-41719d4021533a5f165510cfecc575d2",
+          "body_sha256": "5bccd13c2ad8a0e1d8bd77cfd29b323cceb84b30d9c085f369c9ccf9e4a0cc33"
+        }
+      ],
+      "origin_record_sha256": "e7d3f3c6769f9a9097e0733a8f1343bed08dedb21d1e4a971c4ce599f7b19a5d",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:multi-20261210-peds-factors",
+      "revision": 1,
+      "candidate_id": "203-p53-t1-r04-v2-c02",
+      "candidate_path": [
+        "儿科护理学",
+        "二、小儿保健",
+        "2.生长发育",
+        "小儿生长发育的影响因素"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "遗传、生长激素及环境因素等。",
+      "evidence_refs": [
+        {
+          "source": "NBK615319",
+          "pages": [
+            1767
+          ],
+          "locator": "13.3 Stages of Child Development",
+          "id": "multi-ev-5eb482b0dce011033de71ef2542f7f0b",
+          "body_sha256": "b8c2953e0ba2727e12e10f6bf9593e2b1dd5c77cb74e1acec7fd660aae4d6d6e"
+        }
+      ],
+      "origin_record_sha256": "9aca807e7fa7a5da6a9b6457adb4a8560c78c8787a8834ffaf9a15c506faa4f8",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:multi-20261210-preop-neuro-baseline",
+      "revision": 1,
+      "candidate_id": "203-p27-t1-r07-v2-c01",
+      "candidate_path": [
+        "外科护理学",
+        "八、手术前后病人的护理",
+        "1.手术前病人的护理",
+        "护理评估"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "为术后神经功能评估提供比较依据。",
+      "evidence_refs": [
+        {
+          "source": "NBK613078",
+          "pages": [
+            186
+          ],
+          "locator": "2.3 Preoperative Nursing Care",
+          "id": "multi-ev-13cbdca45890bfc70c8f2595186c2108",
+          "body_sha256": "c307f1222348006450b50bfd40cca7b4f6db71b1dcf183a35edd78a318aaf169"
+        }
+      ],
+      "origin_record_sha256": "c9129fb6e1ff9beed89d7bba0bc27de293c3aad1097bb8a21963e0d8075d58fe",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:multi-20261210-preop-emotion",
+      "revision": 1,
+      "candidate_id": "203-p27-t1-r07-v2-c02",
+      "candidate_path": [
+        "外科护理学",
+        "八、手术前后病人的护理",
+        "1.手术前病人的护理",
+        "护理措施"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "主动倾听、共情、治疗性沟通与情绪支持。",
+      "evidence_refs": [
+        {
+          "source": "NBK613078",
+          "pages": [
+            192
+          ],
+          "locator": "2.3 Preoperative Nursing Care",
+          "id": "multi-ev-212bded6e80d6b3db8e04f31bfb26ae6",
+          "body_sha256": "5e61f3f0f3464ee37a35e0ae4720c117600ecf73c500eb92ff734e9191c348b4"
+        }
+      ],
+      "origin_record_sha256": "85dfc7a1c4af5e56875b9fffbc7f9df4ca24235fee6e5e6eeda6999782964907",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:multi-20261210-postop-pain",
+      "revision": 1,
+      "candidate_id": "203-p27-t1-r08-v2-c01",
+      "candidate_path": [
+        "外科护理学",
+        "八、手术前后病人的护理",
+        "2.手术后病人的护理",
+        "护理评估"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "还应询问患者主观疼痛程度和性质，并结合行为表现及其他体征判断。",
+      "evidence_refs": [
+        {
+          "source": "NBK613078",
+          "pages": [
+            215
+          ],
+          "locator": "2.5 Postoperative Nursing Care",
+          "id": "multi-ev-4fc276455df126c8324d6ccbabc52740",
+          "body_sha256": "0fa1a5b8d0b56ae08b0678a980591663d715af0796d51fdb27ddb89a2bb3bae6"
+        }
+      ],
+      "origin_record_sha256": "3ff8a3107878ac5bf406b40e0268d47295451b2fcb5513ca2f3eb0551de069c7",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:std-draft-patient-environment",
+      "revision": 1,
+      "candidate_id": "203-p12-t1-r03-v2-c02",
+      "candidate_path": [
+        "基础护理学",
+        "十二、医院内感染的预防和控制",
+        "3.洗手与手消毒",
+        "手的消毒"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "需要。",
+      "evidence_refs": [
+        {
+          "source": "CN-WS-T-313-2019",
+          "pages": [
+            6
+          ],
+          "locator": "6.1.1",
+          "id": "CN-WS-T-313-2019:6.1.1",
+          "body_sha256": "f88e495e81742eb60da687a7d0ee33c9a9073351ad003f482265921ecc5d99af"
+        }
+      ],
+      "origin_record_sha256": "5551ab07d697fbe70e9a8228d649e47b2ef5167781ebb1be9e67a33ba6ce83c9",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    },
+    {
+      "id": "fact:std-draft-gloves",
+      "revision": 1,
+      "candidate_id": "203-p12-t1-r03-v2-c02",
+      "candidate_path": [
+        "基础护理学",
+        "十二、医院内感染的预防和控制",
+        "3.洗手与手消毒",
+        "手的消毒"
+      ],
+      "requirement": "熟练掌握",
+      "statement": "不能替代；摘手套后仍应进行手卫生。",
+      "evidence_refs": [
+        {
+          "source": "CN-WS-T-313-2019",
+          "pages": [
+            6
+          ],
+          "locator": "6.4",
+          "id": "CN-WS-T-313-2019:6.4",
+          "body_sha256": "8805762bcd6782bcb922efe757394c6460f8af2140ef657fa3cdb7e81f940916"
+        }
+      ],
+      "origin_record_sha256": "da906bb74c3daac9ed4f305828036320214853c3fb421950034fbdeb810d7382",
+      "review_status": "assistant_source_window_checked_independent_review_pending",
+      "exam_alignment": "candidate_not_confirmed",
+      "distribution": "private_beta_only",
+      "production_release_status": "blocked"
+    }
+  ],
+  "cards": [
+    {
+      "id": "hf-card-ischemia",
+      "fact_id": "fact:hf-draft-ischemia",
+      "type": "basic",
+      "front": "冠心病导致的心肌缺血如何影响心脏泵血？",
+      "back": "缺血可削弱心肌功能，影响心脏泵血。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "hf-card-mi",
+      "fact_id": "fact:hf-draft-mi",
+      "type": "basic",
+      "front": "心肌梗死累及左心室时，为什么可能出现泵血功能下降？",
+      "back": "梗死导致部分心肌组织死亡，削弱左心室泵血能力。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "hf-card-hypertension",
+      "fact_id": "fact:hf-draft-hypertension",
+      "type": "basic",
+      "front": "长期高血压为什么可促成心衰？",
+      "back": "心脏长期克服较高血管阻力，心室可发生肥厚并逐渐出现泵血功能障碍。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "hf-card-valve",
+      "fact_id": "fact:hf-draft-valve",
+      "type": "basic",
+      "front": "瓣膜病影响泵血功能的两种主要方式是什么？",
+      "back": "瓣膜狭窄导致血流受阻，或关闭不全导致血液反流。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "hf-card-orthopnea",
+      "fact_id": "fact:hf-draft-orthopnea",
+      "type": "basic",
+      "front": "端坐呼吸（orthopnea）反映怎样的体位相关症状？",
+      "back": "平卧时出现或加重呼吸困难。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "hf-card-rhf-edema",
+      "fact_id": "fact:hf-draft-rhf-edema",
+      "type": "basic",
+      "front": "右心衰常见的外周水肿部位在哪里？",
+      "back": "下肢，尤其腿部及踝部。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "hf-card-rhf-abdominal",
+      "fact_id": "fact:hf-draft-rhf-abdominal",
+      "type": "basic",
+      "front": "右心衰在腹部可能出现哪些体征？",
+      "back": "腹水、肝大。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "hf-card-jvd",
+      "fact_id": "fact:hf-draft-jvd",
+      "type": "basic",
+      "front": "右心衰颈部静脉常见什么异常体征？",
+      "back": "颈静脉怒张。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "hf-card-biventricular",
+      "fact_id": "fact:hf-draft-biventricular",
+      "type": "basic",
+      "front": "左心衰和右心衰的临床表现能否同时存在？",
+      "back": "可以，部分患者可同时出现两侧心衰的表现。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "cv-card-sinus-origin",
+      "fact_id": "fact:cv-draft-sinus-origin",
+      "type": "basic",
+      "front": "窦性心律的起搏冲动源自哪里？",
+      "back": "窦房结。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "cv-card-sinus-fast-causes",
+      "fact_id": "fact:cv-draft-sinus-fast-causes",
+      "type": "basic",
+      "front": "窦性心动过速有哪些常见非疾病诱因？",
+      "back": "运动、情绪应激、咖啡因等。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "cv-card-pac-origin",
+      "fact_id": "fact:cv-draft-pac-origin",
+      "type": "basic",
+      "front": "房性期前收缩的提前冲动源自哪里？",
+      "back": "心房内异位起搏点。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "cv-card-pvc-origin",
+      "fact_id": "fact:cv-draft-pvc-origin",
+      "type": "basic",
+      "front": "室性期前收缩的提前冲动源自哪里？",
+      "back": "心室内异位起搏点。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "cv-card-af-p-wave",
+      "fact_id": "fact:cv-draft-af-p-wave",
+      "type": "basic",
+      "front": "房颤心电图有正常、清晰的P波吗？",
+      "back": "通常没有正常、清晰的P波。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "cv-card-af-rhythm",
+      "fact_id": "fact:cv-draft-af-rhythm",
+      "type": "basic",
+      "front": "心房颤动典型心室节律有何特点？",
+      "back": "绝对不规则（irregularly irregular）。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "cv-card-angina-mechanism",
+      "fact_id": "fact:cv-draft-angina-mechanism",
+      "type": "basic",
+      "front": "冠状动脉粥样硬化所致心绞痛的基本机制是什么？",
+      "back": "冠状动脉供血不足，导致心肌缺血。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "cv-card-mi-necrosis",
+      "fact_id": "fact:cv-draft-mi-necrosis",
+      "type": "basic",
+      "front": "心肌梗死与可逆性心肌缺血的本质区别是什么？",
+      "back": "梗死存在不可逆的心肌细胞死亡；短暂缺血可以不造成永久损伤。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "cv-card-ht-primary",
+      "fact_id": "fact:cv-draft-ht-primary",
+      "type": "basic",
+      "front": "原发性高血压与继发性高血压在病因上的主要区别是什么？",
+      "back": "原发性高血压没有明确单一可识别病因；继发性高血压可由其他疾病或药物等导致。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "cv-card-ht-silent",
+      "fact_id": "fact:cv-draft-ht-silent",
+      "type": "basic",
+      "front": "高血压患者没有明显不适，能否据此排除高血压？",
+      "back": "不能，许多高血压患者无明显症状。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "web-card-20261210-copd-airflow",
+      "fact_id": "fact:web-20261210-copd-airflow",
+      "type": "basic",
+      "front": "慢阻肺的主要功能异常是什么？",
+      "back": "持续的气流受限。",
+      "revision": 2,
+      "feedback_enabled": true
+    },
+    {
+      "id": "web-card-20261210-copd-smoking",
+      "fact_id": "fact:web-20261210-copd-smoking",
+      "type": "basic",
+      "front": "慢阻肺的重要可改变危险因素是什么？",
+      "back": "吸烟。",
+      "revision": 2,
+      "feedback_enabled": true
+    },
+    {
+      "id": "web-card-20261210-copd-emphysema",
+      "fact_id": "fact:web-20261210-copd-emphysema",
+      "type": "basic",
+      "front": "肺气肿为何可出现肺过度充气？",
+      "back": "肺组织弹性回缩能力下降，呼气时容易发生气体潴留。",
+      "revision": 2,
+      "feedback_enabled": true
+    },
+    {
+      "id": "web-card-20261210-dm-type1",
+      "fact_id": "fact:web-20261210-dm-type1",
+      "type": "basic",
+      "front": "1型糖尿病的典型发病机制是什么？",
+      "back": "胰岛β细胞受到破坏，导致胰岛素绝对不足。",
+      "revision": 2,
+      "feedback_enabled": true
+    },
+    {
+      "id": "web-card-20261210-dm-type2",
+      "fact_id": "fact:web-20261210-dm-type2",
+      "type": "basic",
+      "front": "2型糖尿病的核心代谢异常是什么？",
+      "back": "胰岛素抵抗和/或胰岛素分泌不足。",
+      "revision": 2,
+      "feedback_enabled": true
+    },
+    {
+      "id": "web-card-20261210-dm-dka",
+      "fact_id": "fact:web-20261210-dm-dka",
+      "type": "basic",
+      "front": "糖尿病酮症酸中毒的酸中毒与何种物质积聚有关？",
+      "back": "酮体。",
+      "revision": 2,
+      "feedback_enabled": true
+    },
+    {
+      "id": "web-card-20261210-thyroid-hyper",
+      "fact_id": "fact:web-20261210-thyroid-hyper",
+      "type": "basic",
+      "front": "甲亢的主要激素异常是什么？",
+      "back": "甲状腺激素过多。",
+      "revision": 2,
+      "feedback_enabled": true
+    },
+    {
+      "id": "web-card-20261210-pud-causes",
+      "fact_id": "fact:web-20261210-pud-causes",
+      "type": "basic",
+      "front": "消化性溃疡两类常见病因是什么？",
+      "back": "幽门螺杆菌感染和非甾体抗炎药使用。",
+      "revision": 2,
+      "feedback_enabled": true
+    },
+    {
+      "id": "web-card-20261210-pud-breath",
+      "fact_id": "fact:web-20261210-pud-breath",
+      "type": "basic",
+      "front": "尿素呼气试验利用幽门螺杆菌的何种作用？",
+      "back": "分解尿素。",
+      "revision": 2,
+      "feedback_enabled": true
+    },
+    {
+      "id": "multi-card-20261210-fracture-compartment",
+      "fact_id": "fact:multi-20261210-fracture-compartment",
+      "type": "basic",
+      "front": "急性骨筋膜室综合征的基本病理过程是什么？",
+      "back": "筋膜室内压力升高，妨碍组织灌注，可能导致缺血和组织损伤。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "multi-card-20261210-fracture-fixation",
+      "fact_id": "fact:multi-20261210-fracture-fixation",
+      "type": "basic",
+      "front": "闭合复位后为何通常还需要固定？",
+      "back": "维持复位后骨折端的位置，为愈合提供稳定条件。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "multi-card-20261210-preg-uterus",
+      "fact_id": "fact:multi-20261210-preg-uterus",
+      "type": "basic",
+      "front": "妊娠期子宫增大的主要生理意义是什么？",
+      "back": "容纳逐渐发育的胎儿、胎盘及羊水。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "multi-card-20261210-preg-blood-volume",
+      "fact_id": "fact:multi-20261210-preg-blood-volume",
+      "type": "basic",
+      "front": "妊娠期循环血容量和心输出量一般如何变化？",
+      "back": "均增加。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "multi-card-20261210-preg-hemodilution",
+      "fact_id": "fact:multi-20261210-preg-hemodilution",
+      "type": "basic",
+      "front": "妊娠期生理性血液稀释的机制是什么？",
+      "back": "血浆容量增加相对于红细胞增加更显著，导致血细胞比容下降。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "multi-card-20261210-preg-diaphragm",
+      "fact_id": "fact:multi-20261210-preg-diaphragm",
+      "type": "basic",
+      "front": "随妊娠子宫增大，膈肌位置通常怎样变化？",
+      "back": "膈肌抬高。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "multi-card-20261210-preg-gfr",
+      "fact_id": "fact:multi-20261210-preg-gfr",
+      "type": "basic",
+      "front": "正常妊娠期肾小球滤过率通常如何变化？",
+      "back": "升高。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "multi-card-20261210-postpartum-involution",
+      "fact_id": "fact:multi-20261210-postpartum-involution",
+      "type": "basic",
+      "front": "产后子宫复旧是指什么？",
+      "back": "子宫逐步缩小并恢复至孕前大小的过程。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "multi-card-20261210-postpartum-lochia",
+      "fact_id": "fact:multi-20261210-postpartum-lochia",
+      "type": "basic",
+      "front": "产后恶露通常依次经历哪三种类型？",
+      "back": "血性恶露、浆液性恶露、白色恶露。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "multi-card-20261210-postpartum-prolactin",
+      "fact_id": "fact:multi-20261210-postpartum-prolactin",
+      "type": "basic",
+      "front": "分娩后何种垂体激素主要促进乳汁生成？",
+      "back": "催乳素。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "multi-card-20261210-postpartum-letdown",
+      "fact_id": "fact:multi-20261210-postpartum-letdown",
+      "type": "basic",
+      "front": "乳汁排出反射主要与哪种激素有关？",
+      "back": "催产素。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "multi-card-20261210-peds-growth",
+      "fact_id": "fact:multi-20261210-peds-growth",
+      "type": "basic",
+      "front": "儿童体格生长是指什么？",
+      "back": "身体尺寸增加，例如身高、体重及头围增长。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "multi-card-20261210-peds-measurements",
+      "fact_id": "fact:multi-20261210-peds-measurements",
+      "type": "basic",
+      "front": "婴幼儿常用体格生长测量指标有哪些？",
+      "back": "体重、身长或身高以及头围。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "multi-card-20261210-peds-gross",
+      "fact_id": "fact:multi-20261210-peds-gross",
+      "type": "basic",
+      "front": "抬头、走路和跑步主要属于哪类运动发育？",
+      "back": "粗大运动发育。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "multi-card-20261210-peds-fine",
+      "fact_id": "fact:multi-20261210-peds-fine",
+      "type": "basic",
+      "front": "儿童用手指捏取小物体或拼图主要涉及哪类运动发育？",
+      "back": "精细运动发育。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "multi-card-20261210-peds-percentile",
+      "fact_id": "fact:multi-20261210-peds-percentile",
+      "type": "basic",
+      "front": "生长曲线上的百分位数表示什么？",
+      "back": "儿童体格测量值相对于同年龄、同性别人群参考分布的位置。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "multi-card-20261210-peds-factors",
+      "fact_id": "fact:multi-20261210-peds-factors",
+      "type": "basic",
+      "front": "儿童生长模式与哪些因素有关？",
+      "back": "遗传、生长激素及环境因素等。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "multi-card-20261210-preop-neuro-baseline",
+      "fact_id": "fact:multi-20261210-preop-neuro-baseline",
+      "type": "basic",
+      "front": "术前记录神经系统基线状态有什么用途？",
+      "back": "为术后神经功能评估提供比较依据。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "multi-card-20261210-preop-emotion",
+      "fact_id": "fact:multi-20261210-preop-emotion",
+      "type": "basic",
+      "front": "面对术前焦虑，护士可采用哪些非药物性支持方式？",
+      "back": "主动倾听、共情、治疗性沟通与情绪支持。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "multi-card-20261210-postop-pain",
+      "fact_id": "fact:multi-20261210-postop-pain",
+      "type": "basic",
+      "front": "术后疼痛评估为什么不能只观察生命体征？",
+      "back": "还应询问患者主观疼痛程度和性质，并结合行为表现及其他体征判断。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "std-card-patient-environment",
+      "fact_id": "fact:std-draft-patient-environment",
+      "type": "basic",
+      "front": "仅接触患者周围环境后，是否也需要手卫生？",
+      "back": "需要。",
+      "revision": 1,
+      "feedback_enabled": true
+    },
+    {
+      "id": "std-card-gloves",
+      "fact_id": "fact:std-draft-gloves",
+      "type": "basic",
+      "front": "佩戴手套能否替代手卫生？摘除手套后如何处理？",
+      "back": "不能替代；摘手套后仍应进行手卫生。",
+      "revision": 1,
+      "feedback_enabled": true
+    }
+  ],
+  "feedback_contract": {
+    "fields": [
+      "card_id",
+      "revision",
+      "origin_record_sha256",
+      "category",
+      "comment"
+    ],
+    "categories": [
+      "疑似知识错误",
+      "证据不足",
+      "考纲不符",
+      "表述不清",
+      "重复",
+      "体验问题"
+    ],
+    "privacy": "不要输入真实患者资料；学习反馈不视为医学审核通过。"
+  },
+  "package_sha256": "58da43597d0d4b8a6d0baf16c24741556ed3c377acf1a5644d73080e6ddc4016"
+}

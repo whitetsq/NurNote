@@ -1,0 +1,6 @@
+{
+  "name": "护师伴学",
+  "description": "面向初级护师四科备考的手机端AI伴学PWA：FSRS抗遗忘口诀闪卡、拍错题四科串联拆解、A3/A4病例追问私教、通勤双人语音播客与班次轻打卡。",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

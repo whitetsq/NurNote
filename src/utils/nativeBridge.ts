@@ -1,0 +1,210 @@
+export interface SafeAreaInsets {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+}
+
+interface NurNoteNativeInterface {
+  getInsetsJson?: () => string;
+  setDarkTheme?: (isDark: boolean) => void;
+  getAppVersion?: () => string;
+  openExternalUrl?: (url: string) => void;
+  requestNotificationPermission?: () => void;
+  getNotificationPermissionState?: () => string;
+}
+
+interface CapacitorStatusBarPlugin {
+  setOverlaysWebView?: (opts: { overlay: boolean }) => Promise<void>;
+  setStyle?: (opts: { style: 'DARK' | 'LIGHT' | 'DEFAULT' }) => Promise<void>;
+  setBackgroundColor?: (opts: { color: string }) => Promise<void>;
+}
+
+interface CapacitorWindow extends Window {
+  NurNoteNative?: NurNoteNativeInterface;
+  __NURNOTE_INSETS__?: SafeAreaInsets;
+  Capacitor?: {
+    isNativePlatform?: () => boolean;
+    getPlatform?: () => string;
+    Plugins?: {
+      StatusBar?: CapacitorStatusBarPlugin;
+    };
+  };
+}
+
+function getWin(): CapacitorWindow | null {
+  return typeof window !== 'undefined' ? (window as CapacitorWindow) : null;
+}
+
+export function isNativeAndroidApp(): boolean {
+  const win = getWin();
+  if (!win) return false;
+  if (win.NurNoteNative) return true;
+  const cap = win.Capacitor;
+  if (cap?.isNativePlatform?.()) {
+    return (cap.getPlatform?.() ?? '').toLowerCase() === 'android';
+  }
+  return false;
+}
+
+export function getCurrentAppVersion(): string {
+  const win = getWin();
+  const nativeVer = win?.NurNoteNative?.getAppVersion?.();
+  if (nativeVer && nativeVer.trim()) {
+    return nativeVer.trim();
+  }
+  const envVer =
+    typeof import.meta !== 'undefined' && import.meta.env
+      ? (import.meta.env.VITE_APP_VERSION as string | undefined)
+      : undefined;
+  return (envVer && envVer.trim()) || '2.0.0';
+}
+
+export function applyNativeSafeAreaInsets(insets: Partial<SafeAreaInsets>): void {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement;
+  const clamp = (val: unknown) => {
+    const n = Number(val);
+    if (!Number.isFinite(n) || n < 0 || n > 160) return 0;
+    return Math.round(n * 100) / 100;
+  };
+  root.style.setProperty('--native-safe-top', `${clamp(insets.top)}px`);
+  root.style.setProperty('--native-safe-bottom', `${clamp(insets.bottom)}px`);
+  root.style.setProperty('--native-safe-left', `${clamp(insets.left)}px`);
+  root.style.setProperty('--native-safe-right', `${clamp(insets.right)}px`);
+}
+
+export function initNativeSafeArea(): () => void {
+  const win = getWin();
+  if (!win) return () => {};
+
+  const applyCurrent = () => {
+    if (win.__NURNOTE_INSETS__) {
+      applyNativeSafeAreaInsets(win.__NURNOTE_INSETS__);
+      return;
+    }
+    const raw = win.NurNoteNative?.getInsetsJson?.();
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as Partial<SafeAreaInsets>;
+        applyNativeSafeAreaInsets(parsed);
+      } catch {
+        // Ignore malformed bridge JSON
+      }
+    }
+  };
+
+  applyCurrent();
+
+  const onNativeInsets = (ev: Event) => {
+    const detail = (ev as CustomEvent<Partial<SafeAreaInsets>>).detail;
+    if (detail) {
+      applyNativeSafeAreaInsets(detail);
+    } else {
+      applyCurrent();
+    }
+  };
+
+  win.addEventListener('nurnote:insets', onNativeInsets);
+  return () => {
+    win.removeEventListener('nurnote:insets', onNativeInsets);
+  };
+}
+
+export function syncSystemBarsTheme(isDark: boolean): void {
+  const win = getWin();
+  if (!win) return;
+
+  // 1. Update Web/PWA browser theme-color
+  const themeMeta = document.getElementById('theme-color-meta') as HTMLMetaElement | null;
+  if (themeMeta) {
+    themeMeta.content = isDark ? '#111A1F' : '#FFFFFF';
+  }
+
+  // 2. Native Android WindowInsetsControllerCompat bridge (Android 10-15+)
+  try {
+    win.NurNoteNative?.setDarkTheme?.(isDark);
+  } catch {
+    // Non-native fallback
+  }
+
+  // 3. Capacitor StatusBar plugin (when present in native shell)
+  const statusBar = win.Capacitor?.Plugins?.StatusBar;
+  if (statusBar) {
+    statusBar.setOverlaysWebView?.({ overlay: true }).catch(() => {});
+    // In Capacitor StatusBar: Style.Dark = light icons for dark backgrounds; Style.Light = dark icons for light backgrounds
+    statusBar.setStyle?.({ style: isDark ? 'DARK' : 'LIGHT' }).catch(() => {});
+  }
+}
+
+export function openExternalReleaseUrl(url: string): boolean {
+  if (!url.startsWith('https://github.com/')) {
+    return false;
+  }
+  const win = getWin();
+  if (!win) return false;
+  if (win.NurNoteNative?.openExternalUrl) {
+    try {
+      win.NurNoteNative.openExternalUrl(url);
+      return true;
+    } catch {
+      // Fallback below
+    }
+  }
+  const link = document.createElement('a');
+  link.href = url;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  return true;
+}
+
+export type NotificationPermStatus = 'granted' | 'denied' | 'prompt' | 'unsupported';
+
+export function getNotificationPermissionStatus(): NotificationPermStatus {
+  const win = getWin();
+  if (!win) return 'unsupported';
+  const nativeState = win.NurNoteNative?.getNotificationPermissionState?.();
+  if (nativeState === 'granted' || nativeState === 'denied' || nativeState === 'prompt') {
+    return nativeState;
+  }
+  if (typeof Notification === 'undefined') {
+    return 'unsupported';
+  }
+  if (Notification.permission === 'granted') return 'granted';
+  if (Notification.permission === 'denied') return 'denied';
+  return 'prompt';
+}
+
+export async function requestNotificationPermissionOnDemand(): Promise<NotificationPermStatus> {
+  const win = getWin();
+  if (!win) return 'unsupported';
+
+  if (win.NurNoteNative?.requestNotificationPermission) {
+    return new Promise<NotificationPermStatus>((resolve) => {
+      const onResult = (ev: Event) => {
+        win.removeEventListener('nurnote:notification-permission', onResult);
+        const state = (ev as CustomEvent<{ state?: NotificationPermStatus }>).detail?.state;
+        resolve(state ?? getNotificationPermissionStatus());
+      };
+      win.addEventListener('nurnote:notification-permission', onResult);
+      win.NurNoteNative?.requestNotificationPermission?.();
+      setTimeout(() => {
+        win.removeEventListener('nurnote:notification-permission', onResult);
+        resolve(getNotificationPermissionStatus());
+      }, 15000);
+    });
+  }
+
+  if (typeof Notification === 'undefined') {
+    return 'unsupported';
+  }
+  try {
+    const result = await Notification.requestPermission();
+    return result === 'granted' ? 'granted' : result === 'denied' ? 'denied' : 'prompt';
+  } catch {
+    return 'denied';
+  }
+}
