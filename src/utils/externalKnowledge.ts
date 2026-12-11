@@ -81,16 +81,23 @@ export function getExternalUpstreamCardId(card: StudyFlashcard): string {
   return card.externalMeta?.externalCardId ?? stripExternalCardIdPrefix(card.id);
 }
 
-export function derivePackageSeries(packageId: string, explicitSeries?: string): string {
+export function derivePackageSeries(
+  packageId: string,
+  explicitSeries?: string,
+  packageFamily?: string
+): string {
   if (explicitSeries && explicitSeries.trim()) {
     return explicitSeries.trim();
   }
+  if (packageFamily && packageFamily.trim()) {
+    return packageFamily.trim();
+  }
   const trimmed = packageId.trim();
   if (!trimmed) return '';
-  // Strip trailing date + version segments like `-20261210-v01` or `-v0.2`
+  // Strip trailing date + version + optional prerelease suffix (e.g., `-20261211-v02-preview1` or `-v0.2-rc1`)
   const stripped = trimmed
-    .replace(/-\d{8}-v\d+(?:\.\d+)*$/i, '')
-    .replace(/-v\d+(?:\.\d+)*$/i, '')
+    .replace(/-\d{8}-v\d+(?:\.\d+)*(?:-(?:preview|alpha|beta|rc)[.-]?\d*)?$/i, '')
+    .replace(/-v\d+(?:\.\d+)*(?:-(?:preview|alpha|beta|rc)[.-]?\d*)?$/i, '')
     .replace(/-\d{8}$/, '');
   return stripped || trimmed;
 }
@@ -263,7 +270,10 @@ export function resolveExternalSubjects(
     };
   }
 
-  const fromFact = normalizeExplicitSubjects(fact.exam_subjects, fact.exam_subject);
+  const fromFact = normalizeExplicitSubjects(
+    fact.exam_subjects,
+    fact.exam_subject ?? fact.subject
+  );
   if (fromFact.length > 0) {
     return {
       primarySubject: fromFact[0],
@@ -361,16 +371,20 @@ function computePackageCounts(
 ): ImportedExternalPackageMeta['counts'] {
   const distinctCandidates = new Set<string>();
   const bySection: Record<string, number> = {};
+  const bySubject: Record<string, number> = {};
   for (const fact of pkg.facts) {
     distinctCandidates.add(fact.candidate_id);
     const sec = getExternalSection(fact.candidate_path);
     bySection[sec] = (bySection[sec] ?? 0) + 1;
+    const resolved = resolveExternalSubjects(fact);
+    bySubject[resolved.primarySubject] = (bySubject[resolved.primarySubject] ?? 0) + 1;
   }
   return {
     facts: pkg.facts.length,
     cards: pkg.cards.length,
     distinct_candidate_ids: distinctCandidates.size,
     by_section: bySection,
+    by_subject: pkg.counts?.by_subject ?? bySubject,
   };
 }
 
@@ -415,6 +429,7 @@ function factSemanticFingerprint(fact: ExternalKnowledgeFact): string {
   return canonicalJsonStringify({
     id: fact.id,
     revision: fact.revision,
+    source_revision: fact.source_revision ?? null,
     candidate_id: fact.candidate_id,
     candidate_path: fact.candidate_path,
     requirement: fact.requirement,
@@ -425,15 +440,33 @@ function factSemanticFingerprint(fact: ExternalKnowledgeFact): string {
     exam_alignment: fact.exam_alignment,
     distribution: fact.distribution,
     production_release_status: fact.production_release_status,
-    exam_subjects: normalizeExplicitSubjects(fact.exam_subjects, fact.exam_subject),
+    subject: fact.subject ?? null,
+    subject_code: fact.subject_code ?? null,
+    exam_subjects: normalizeExplicitSubjects(fact.exam_subjects, fact.exam_subject ?? fact.subject),
+    syllabus_evidence: fact.syllabus_evidence ?? null,
     lifecycle: normalizeLifecycle(fact.status, fact.lifecycle_status),
     revoked_reason: fact.revoked_reason ?? '',
     superseded_by: fact.superseded_by ?? '',
   });
 }
 
-function existingCardSemanticFingerprint(card: StudyFlashcard): string {
+/**
+ * Semantic fingerprint of a card's OWN fields only (excluding derived metadata from its linked fact).
+ * Separating card own-content from linked fact metadata allows a linked fact revision bump
+ * (e.g., adding syllabus/exam_subjects metadata) to refresh the card's derived classification
+ * without triggering a false SAME_REVISION_CONFLICT when the card's Q&A and card.revision are unchanged.
+ */
+function existingCardOwnSemanticFingerprint(
+  card: StudyFlashcard,
+  incomingHasCardExplicitSubjects: boolean
+): string {
   const meta = card.externalMeta;
+  const existingCardOwnSubjects =
+    meta?.cardExplicitSubjects !== undefined
+      ? meta.cardExplicitSubjects
+      : incomingHasCardExplicitSubjects && meta?.subjectClassificationSource === 'explicit'
+        ? meta.examSubjects ?? []
+        : [];
   return canonicalJsonStringify({
     id: getExternalUpstreamCardId(card),
     fact_id: meta?.factId ?? '',
@@ -442,23 +475,20 @@ function existingCardSemanticFingerprint(card: StudyFlashcard): string {
     back: card.back,
     revision: meta?.revision ?? 1,
     feedback_enabled: meta?.feedbackEnabled ?? true,
-    exam_subjects:
-      meta?.subjectClassificationSource === 'explicit' ? meta.examSubjects ?? [] : [],
+    card_exam_subjects: existingCardOwnSubjects,
     lifecycle: meta?.lifecycleStatus ?? 'active',
     revoked_reason: meta?.revokedReason ?? '',
     superseded_by: meta?.supersededBy ?? '',
   });
 }
 
-function incomingCardSemanticFingerprint(
+function incomingCardOwnSemanticFingerprint(
   card: ExternalKnowledgeCardInput,
   resolvedLifecycle: ExternalLifecycleStatus,
   resolvedRevokedReason: string,
-  resolvedSupersededBy: string,
-  factExplicitSubjects: NursingSubject[]
+  resolvedSupersededBy: string
 ): string {
   const cardExplicit = normalizeExplicitSubjects(card.exam_subjects, card.exam_subject);
-  const explicitSubjects = cardExplicit.length > 0 ? cardExplicit : factExplicitSubjects;
   return canonicalJsonStringify({
     id: card.id,
     fact_id: card.fact_id,
@@ -467,17 +497,34 @@ function incomingCardSemanticFingerprint(
     back: card.back,
     revision: card.revision,
     feedback_enabled: card.feedback_enabled !== false,
-    exam_subjects: explicitSubjects,
+    card_exam_subjects: cardExplicit,
     lifecycle: resolvedLifecycle,
     revoked_reason: resolvedRevokedReason,
     superseded_by: resolvedSupersededBy,
   });
 }
 
-function parseNumericVersionTuple(text: string): number[] {
-  const match = text.match(/(\d+(?:\.\d+)*)(?!.*\d)/);
-  if (!match) return [];
-  return match[1].split('.').map((part) => Number.parseInt(part, 10));
+interface ParsedVersionSpec {
+  numbers: number[];
+  prereleaseRank: number; // alpha=1, beta=2, preview=3, rc=4, stable=5
+  prereleaseNum: number;
+}
+
+const PRERELEASE_RANK: Record<string, number> = {
+  alpha: 1,
+  beta: 2,
+  preview: 3,
+  rc: 4,
+};
+
+function parseVersionSegment(text: string): ParsedVersionSpec | null {
+  const m = text.match(/(\d+(?:\.\d+)*)(?:-(alpha|beta|preview|rc)[.-]?(\d*))?$/i);
+  if (!m) return null;
+  const numbers = m[1].split('.').map((part) => Number.parseInt(part, 10));
+  const tag = m[2]?.toLowerCase();
+  const prereleaseRank = tag ? (PRERELEASE_RANK[tag] ?? 3) : 5;
+  const prereleaseNum = m[3] ? Number.parseInt(m[3], 10) : 0;
+  return { numbers, prereleaseRank, prereleaseNum };
 }
 
 function compareTuples(a: number[], b: number[]): number {
@@ -490,37 +537,98 @@ function compareTuples(a: number[], b: number[]): number {
   return 0;
 }
 
+function compareParsedVersionSpecs(a: ParsedVersionSpec | null, b: ParsedVersionSpec | null): number {
+  if (!a || !b) return 0;
+  const numCmp = compareTuples(a.numbers, b.numbers);
+  if (numCmp !== 0) return numCmp;
+  if (a.prereleaseRank !== b.prereleaseRank) {
+    return a.prereleaseRank > b.prereleaseRank ? 1 : -1;
+  }
+  if (a.prereleaseNum !== b.prereleaseNum) {
+    return a.prereleaseNum > b.prereleaseNum ? 1 : -1;
+  }
+  return 0;
+}
+
+function parsePackageIdVersion(packageId: string): ParsedVersionSpec | null {
+  const m = packageId.match(/-v(\d+(?:\.\d+)*(?:-(?:alpha|beta|preview|rc)[.-]?\d*)?)$/i);
+  if (!m) return null;
+  return parseVersionSegment(m[1]);
+}
+
 /**
  * Compares two packages in the same series:
  * Returns -1 if `incoming` is strictly older than `latest` (downgrade),
  * 0 if equal, 1 if strictly newer.
+ *
+ * Precedence:
+ * 1. Explicit SHA-256 chain (`previous_package_sha256`)
+ * 2. Monotonic `release_sequence`
+ * 3. `schema_version` semantic tuple + prerelease rank
+ * 4. `package_id` version segment (supports `-previewN` / `-rcN`)
+ * 5. ISO `date`
  */
-function comparePackageVersionOrder(
-  incoming: Pick<ExternalKnowledgePackageInput, 'package_id' | 'schema_version' | 'date'>,
-  latest: Pick<ImportedExternalPackageMeta, 'package_id' | 'schema_version' | 'date'>
+export function comparePackageVersionOrder(
+  incoming: Pick<
+    ExternalKnowledgePackageInput,
+    | 'package_id'
+    | 'schema_version'
+    | 'date'
+    | 'release_sequence'
+    | 'previous_package_sha256'
+    | 'package_sha256'
+  >,
+  latest: Pick<
+    ImportedExternalPackageMeta,
+    | 'package_id'
+    | 'schema_version'
+    | 'date'
+    | 'release_sequence'
+    | 'previous_package_sha256'
+    | 'package_sha256'
+    | 'verified_sha256'
+  >,
+  incomingVerifiedSha256?: string
 ): number {
   if (incoming.package_id === latest.package_id) return 0;
 
-  // 1. Compare schema_version numeric suffix (e.g., knowledge-beta-0.2 vs knowledge-beta-0.1)
-  const inSchema = parseNumericVersionTuple(incoming.schema_version);
-  const curSchema = parseNumericVersionTuple(latest.schema_version);
-  if (inSchema.length > 0 && curSchema.length > 0) {
-    const cmpSchema = compareTuples(inSchema, curSchema);
-    if (cmpSchema !== 0) return cmpSchema;
+  const latestSha = (latest.verified_sha256 ?? latest.package_sha256 ?? '').toLowerCase();
+  const incomingSha = (incomingVerifiedSha256 ?? incoming.package_sha256 ?? '').toLowerCase();
+  const incomingPrevSha = (incoming.previous_package_sha256 ?? '').toLowerCase();
+  const latestPrevSha = (latest.previous_package_sha256 ?? '').toLowerCase();
+
+  // 1. Explicit hash-chain ancestry
+  if (incomingPrevSha && latestSha && incomingPrevSha === latestSha) {
+    return 1;
+  }
+  if (latestPrevSha && incomingSha && latestPrevSha === incomingSha) {
+    return -1;
   }
 
-  // 2. Compare package_id trailing version segment (`-v02` vs `-v01`)
-  const inPkgVerMatch = incoming.package_id.match(/-v(\d+(?:\.\d+)*)$/i);
-  const curPkgVerMatch = latest.package_id.match(/-v(\d+(?:\.\d+)*)$/i);
-  if (inPkgVerMatch && curPkgVerMatch) {
-    const cmpPkgVer = compareTuples(
-      inPkgVerMatch[1].split('.').map((n) => Number.parseInt(n, 10)),
-      curPkgVerMatch[1].split('.').map((n) => Number.parseInt(n, 10))
-    );
-    if (cmpPkgVer !== 0) return cmpPkgVer;
+  // 2. Explicit monotonic release_sequence when both declare it
+  if (
+    typeof incoming.release_sequence === 'number' &&
+    typeof latest.release_sequence === 'number' &&
+    incoming.release_sequence !== latest.release_sequence
+  ) {
+    return incoming.release_sequence > latest.release_sequence ? 1 : -1;
   }
 
-  // 3. Compare YYYY-MM-DD date string
+  // 3. Compare schema_version numeric + prerelease suffix (e.g., knowledge-beta-0.2 vs knowledge-beta-0.1)
+  const cmpSchema = compareParsedVersionSpecs(
+    parseVersionSegment(incoming.schema_version),
+    parseVersionSegment(latest.schema_version)
+  );
+  if (cmpSchema !== 0) return cmpSchema;
+
+  // 4. Compare package_id version segment (`-v02-preview1` vs `-v01`, `-v02` vs `-v02-preview1`)
+  const cmpPkgVer = compareParsedVersionSpecs(
+    parsePackageIdVersion(incoming.package_id),
+    parsePackageIdVersion(latest.package_id)
+  );
+  if (cmpPkgVer !== 0) return cmpPkgVer;
+
+  // 5. Compare YYYY-MM-DD date string
   if (incoming.date && latest.date && incoming.date !== latest.date) {
     return incoming.date > latest.date ? 1 : -1;
   }
@@ -606,7 +714,11 @@ export function mergeExternalKnowledgePackage(
 ): ExternalPackageMergeResult {
   const nowIso = now.toISOString();
   const baseStore: ExternalKnowledgeStore = currentStore ?? createEmptyExternalKnowledgeStore();
-  const incomingSeries = derivePackageSeries(pkg.package_id, pkg.package_series);
+  const incomingSeries = derivePackageSeries(
+    pkg.package_id,
+    pkg.package_series,
+    pkg.package_family
+  );
   const verifiedSha256 = options.verifiedSha256 ?? pkg.package_sha256;
   const integrityNote = options.integrityNote ?? SHA256_INTEGRITY_DISCLAIMER;
 
@@ -626,11 +738,11 @@ export function mergeExternalKnowledgePackage(
 
   // === PRE-FLIGHT 2: Package-level version monotonicity within same series ===
   const existingSameSeriesPackages = baseStore.packages.filter(
-    (p) => derivePackageSeries(p.package_id, p.package_series) === incomingSeries
+    (p) => derivePackageSeries(p.package_id, p.package_series, p.package_family) === incomingSeries
   );
   const latestSameSeriesPkg = existingSameSeriesPackages[0];
   if (latestSameSeriesPkg) {
-    const orderCmp = comparePackageVersionOrder(pkg, latestSameSeriesPkg);
+    const orderCmp = comparePackageVersionOrder(pkg, latestSameSeriesPkg, verifiedSha256);
     if (orderCmp < 0) {
       return {
         ok: false,
@@ -863,17 +975,22 @@ export function mergeExternalKnowledgePackage(
       }
 
       if (extCard.revision === prevCardRev) {
-        const factExplicit = normalizeExplicitSubjects(fact.exam_subjects, fact.exam_subject);
-        const existingFp = existingCardSemanticFingerprint(existingCard);
+        const incomingCardExplicit = normalizeExplicitSubjects(
+          extCard.exam_subjects,
+          extCard.exam_subject
+        );
+        const existingFp = existingCardOwnSemanticFingerprint(
+          existingCard,
+          incomingCardExplicit.length > 0
+        );
         const prevLifecycle = prevMeta?.lifecycleStatus ?? 'active';
         const isPackageRevocation =
           Boolean(cardRevEntry || factRevEntry) && prevLifecycle !== effectiveLifecycle;
-        const incomingFp = incomingCardSemanticFingerprint(
+        const incomingFp = incomingCardOwnSemanticFingerprint(
           extCard,
           isPackageRevocation ? prevLifecycle : effectiveLifecycle,
           isPackageRevocation ? prevMeta?.revokedReason ?? '' : revokedReason ?? '',
-          isPackageRevocation ? prevMeta?.supersededBy ?? '' : supersededBy ?? '',
-          factExplicit
+          isPackageRevocation ? prevMeta?.supersededBy ?? '' : supersededBy ?? ''
         );
         if (existingFp !== incomingFp) {
           return {
@@ -883,10 +1000,25 @@ export function mergeExternalKnowledgePackage(
           };
         }
 
-        // Card itself is identical at same revision; check if its linked fact upgraded or package revoked it
+        // Card's own Q&A/content is identical at the same card revision.
+        // Allow derived classification/metadata refresh when the linked fact upgraded or package revoked it.
         const linkedFactUpgraded = fact.revision > (prevMeta?.factRevision ?? 1);
+        const resolvedForCheck = resolveExternalSubjects(fact, extCard);
+        const derivedSubjectsChanged =
+          linkedFactUpgraded &&
+          (existingCard.subject !== resolvedForCheck.primarySubject ||
+            prevMeta?.subjectClassificationSource !== resolvedForCheck.subjectSource ||
+            JSON.stringify(prevMeta?.examSubjects ?? []) !==
+              JSON.stringify(resolvedForCheck.subjects));
+        const needsLegacyNamespaceMigration = !existingCard.id.startsWith(EXTERNAL_CARD_ID_PREFIX);
         cardActions.push({
-          kind: linkedFactUpgraded || isPackageRevocation ? 'update' : 'unchanged',
+          kind:
+            linkedFactUpgraded ||
+            derivedSubjectsChanged ||
+            isPackageRevocation ||
+            needsLegacyNamespaceMigration
+              ? 'update'
+              : 'unchanged',
           existingIndex: existingMatch.index,
           existingCard,
           incoming: extCard,
@@ -977,6 +1109,7 @@ export function mergeExternalKnowledgePackage(
 
   const updatedCardsArray = [...currentCards];
   const newlyCreatedCards: StudyFlashcard[] = [];
+  const legacyCardIdRemap = new Map<string, string>();
 
   let addedCards = 0;
   let updatedCards = 0;
@@ -989,6 +1122,10 @@ export function mergeExternalKnowledgePackage(
   cardActions.forEach((action, idx) => {
     const { incoming: extCard, fact, existingFact, effectiveLifecycle } = action;
     const resolvedSubjects = resolveExternalSubjects(fact, extCard);
+    const cardExplicitSubjects = normalizeExplicitSubjects(
+      extCard.exam_subjects,
+      extCard.exam_subject
+    );
     const chapter = formatExternalChapter(fact.candidate_path);
     const firstEvidence = fact.evidence_refs[0];
     const sourceTitle = firstEvidence
@@ -1009,11 +1146,13 @@ export function mergeExternalKnowledgePackage(
       externalCardId: extCard.id,
       packageId: pkg.package_id,
       packageSeries: incomingSeries,
+      releaseSequence: pkg.release_sequence,
       schemaVersion: pkg.schema_version,
       factId: fact.id,
       cardType: extCard.type,
       revision: extCard.revision,
       factRevision: fact.revision,
+      sourceRevision: fact.source_revision,
       originRecordSha256: fact.origin_record_sha256,
       candidateId: fact.candidate_id,
       candidatePath: [...fact.candidate_path],
@@ -1024,6 +1163,9 @@ export function mergeExternalKnowledgePackage(
       productionReleaseStatus: fact.production_release_status,
       feedbackEnabled: extCard.feedback_enabled !== false,
       examSubjects: resolvedSubjects.subjects,
+      cardExplicitSubjects,
+      subjectCode: fact.subject_code,
+      syllabusEvidence: fact.syllabus_evidence,
       subjectClassificationSource: resolvedSubjects.subjectSource,
       lifecycleStatus: effectiveLifecycle,
       revokedReason: action.revokedReason,
@@ -1065,18 +1207,27 @@ export function mergeExternalKnowledgePackage(
     const existingIdx = action.existingIndex!;
     const existingCard = action.existingCard!;
     const prevMeta = existingCard.externalMeta;
+    const normalizedCardId = existingCard.id.startsWith(EXTERNAL_CARD_ID_PREFIX)
+      ? existingCard.id
+      : makeNamespacedExternalCardId(extCard.id);
+    if (normalizedCardId !== existingCard.id) {
+      legacyCardIdRemap.set(existingCard.id, normalizedCardId);
+    }
 
     if (action.kind === 'unchanged') {
       unchangedCards += 1;
       // Preserve exact state (idempotent); backfill namespace/subject metadata if missing from v0.1 migration
       if (
+        normalizedCardId !== existingCard.id ||
         !prevMeta?.externalCardId ||
         !prevMeta?.packageSeries ||
         !prevMeta?.examSubjects ||
-        !prevMeta?.subjectClassificationSource
+        !prevMeta?.subjectClassificationSource ||
+        prevMeta?.cardExplicitSubjects === undefined
       ) {
         updatedCardsArray[existingIdx] = {
           ...existingCard,
+          id: normalizedCardId,
           externalMeta: {
             ...baseExternalMeta,
             needsRelearn: prevMeta?.needsRelearn,
@@ -1140,9 +1291,10 @@ export function mergeExternalKnowledgePackage(
         ? existingCard.suspendedAt || nowIso
         : existingCard.suspendedAt;
 
-    // Strictly preserve existing card ID, fsrs history, starred, and user pause status
+    // Strictly preserve FSRS history, starred, and user pause status while upgrading legacy non-namespaced IDs cleanly
     updatedCardsArray[existingIdx] = {
       ...existingCard,
+      id: normalizedCardId,
       subject: resolvedSubjects.primarySubject,
       chapter,
       front: extCard.front,
@@ -1201,13 +1353,31 @@ export function mergeExternalKnowledgePackage(
   }
 
   const nextCards = [...updatedCardsArray, ...newlyCreatedCards];
-  const nextActiveSession = stripUnavailableFromSession(options.activeSession, nextCards);
+  const remappedSession: ActiveReviewSession | null | undefined =
+    options.activeSession && legacyCardIdRemap.size > 0
+      ? {
+          ...options.activeSession,
+          cardIds: options.activeSession.cardIds.map((id) => legacyCardIdRemap.get(id) ?? id),
+          completedIds: options.activeSession.completedIds.map(
+            (id) => legacyCardIdRemap.get(id) ?? id
+          ),
+          requeuedIds: (options.activeSession.requeuedIds ?? []).map(
+            (id) => legacyCardIdRemap.get(id) ?? id
+          ),
+        }
+      : options.activeSession;
+  const nextActiveSession = stripUnavailableFromSession(remappedSession, nextCards);
 
   const computedCounts = computePackageCounts(pkg);
   const existingPkg = baseStore.packages.find((p) => p.package_id === pkg.package_id);
   const nextPkgMeta: ImportedExternalPackageMeta = {
     package_id: pkg.package_id,
+    package_family: pkg.package_family ?? incomingSeries,
     package_series: incomingSeries,
+    release_sequence: pkg.release_sequence,
+    previous_package_sha256: pkg.previous_package_sha256 ?? undefined,
+    snapshot_kind: pkg.snapshot_kind,
+    revision_policy: pkg.revision_policy,
     schema_version: pkg.schema_version,
     date: pkg.date,
     language: pkg.language,

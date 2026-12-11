@@ -10,11 +10,14 @@ import type {
   ExternalKnowledgePackageInput,
   NursingSubject,
 } from '../types/study';
+import type { PersistedState } from './studyMigration';
 import { computeExternalPackageSha256 } from './canonicalSha256';
 import {
   buildExternalTaxonomy,
   buildFeedbackExportPayload,
+  comparePackageVersionOrder,
   createKnowledgeFeedbackRecord,
+  derivePackageSeries,
   EXTERNAL_CARD_ID_PREFIX,
   getExternalUpstreamCardId,
   getRelatedExternalKnowledge,
@@ -39,9 +42,13 @@ import {
   MAX_EXTERNAL_IMPORT_BYTES,
 } from './studyStorage';
 
-const LOCAL_PRIVATE_BETA_PATH = path.resolve(
+const LOCAL_PRIVATE_BETA_V01_PATH = path.resolve(
   process.cwd(),
   '.private-packs/nurnote-knowledge-beta-0.1.json'
+);
+const LOCAL_PRIVATE_BETA_V02_PREVIEW1_PATH = path.resolve(
+  process.cwd(),
+  '.private-packs/nurnote-knowledge-beta-0.2-preview1.json'
 );
 
 function createMemoryStorage(initial: Record<string, string> = {}): StorageLike {
@@ -932,16 +939,297 @@ test('scale & performance benchmark: 300 and 3,000 isolated synthetic cards veri
 });
 
 // ============================================================================
-// 8. Conditional verification against real private beta-0.1 pack (local only, never committed)
+// 8. Round 3 Compatibility: package_family, release_sequence, preview suffixes,
+//    fact-metadata vs card-content separation, Zod field preservation & legacy migration
+// ============================================================================
+
+test('maps package_family to package_series, respects release_sequence / previous_package_sha256 / preview ordering, and separates fact metadata upgrade from card own-content conflict', () => {
+  // 1. package_family & preview suffix series derivation
+  assert.equal(
+    derivePackageSeries('nurnote-private-beta-20261210-v01'),
+    'nurnote-private-beta'
+  );
+  assert.equal(
+    derivePackageSeries('nurnote-private-beta-20261211-v02-preview1', undefined, 'nurnote-private-beta'),
+    'nurnote-private-beta'
+  );
+  assert.equal(
+    derivePackageSeries('nurnote-private-beta-20261211-v02-preview1'),
+    'nurnote-private-beta'
+  );
+
+  // 2. Preview suffix & release_sequence version ordering
+  const v1Meta = {
+    package_id: 'nurnote-private-beta-20261210-v01',
+    schema_version: 'knowledge-beta-0.1',
+    date: '2026-12-10',
+    package_sha256: '1'.repeat(64),
+    verified_sha256: '1'.repeat(64),
+  };
+  const v2Preview1 = {
+    package_id: 'nurnote-private-beta-20261211-v02-preview1',
+    schema_version: 'knowledge-beta-0.2',
+    date: '2026-12-11',
+    release_sequence: 2,
+    previous_package_sha256: '1'.repeat(64),
+    package_sha256: '2'.repeat(64),
+    verified_sha256: '2'.repeat(64),
+  };
+  const v2Preview2 = {
+    package_id: 'nurnote-private-beta-20261212-v02-preview2',
+    schema_version: 'knowledge-beta-0.2',
+    date: '2026-12-12',
+    release_sequence: 3,
+    previous_package_sha256: '2'.repeat(64),
+    package_sha256: '3'.repeat(64),
+    verified_sha256: '3'.repeat(64),
+  };
+  const v2Stable = {
+    package_id: 'nurnote-private-beta-20261215-v02',
+    schema_version: 'knowledge-beta-0.2',
+    date: '2026-12-15',
+    package_sha256: '4'.repeat(64),
+  };
+
+  assert.equal(comparePackageVersionOrder(v2Preview1, v1Meta), 1);
+  assert.equal(comparePackageVersionOrder(v1Meta, v2Preview1), -1);
+  assert.equal(comparePackageVersionOrder(v2Preview2, v2Preview1), 1);
+  assert.equal(comparePackageVersionOrder(v2Preview1, v2Preview2), -1);
+  assert.equal(comparePackageVersionOrder(v2Stable, v2Preview2), 1);
+
+  // 3. Fact revision increment with syllabus metadata upgrade while card.revision & Q&A stay unchanged
+  //    MUST succeed without false SAME_REVISION_CONFLICT and without false needsRelearn!
+  const defaults = createDefaultState();
+  const t1 = new Date('2026-12-10T08:00:00.000Z');
+  const t2 = new Date('2026-12-11T08:00:00.000Z');
+
+  const pkgV1 = makeSignedFixturePackage({
+    schema_version: 'knowledge-beta-0.1',
+    package_id: 'nurnote-private-beta-20261210-v01',
+    date: '2026-12-10',
+  });
+  const m1 = mergeExternalKnowledgePackage(defaults.cards, defaults.externalKnowledge, pkgV1, t1);
+  assert.equal(m1.ok, true);
+  if (!m1.ok) return;
+
+  const card1AfterV1 = m1.nextCards.find((c) => c.id === makeNamespacedExternalCardId('card-hf-01'))!;
+  assert.equal(card1AfterV1.externalMeta?.subjectClassificationSource, 'inferred');
+
+  const upgradedFacts = pkgV1.facts.map((f, idx) => ({
+    ...f,
+    revision: f.revision + 1,
+    source_revision: 2,
+    subject: (idx === 0 ? '基础知识' : '专业实践能力') as NursingSubject,
+    subject_code: idx === 0 ? '①' : '④',
+    exam_subjects: [(idx === 0 ? '基础知识' : '专业实践能力') as NursingSubject],
+    syllabus_evidence: {
+      mapping_status: 'extracted_syllabus_candidate_pending_exam_review',
+      page: 18 + idx,
+      row_id: `203-p${18 + idx}-t1-r06`,
+      subject_anchor_row: `203-p${18 + idx}-t1-r06`,
+    },
+  }));
+
+  const pkgV2Raw = signPackage({
+    ...pkgV1,
+    schema_version: 'knowledge-beta-0.2',
+    package_id: 'nurnote-private-beta-20261211-v02-preview1',
+    package_family: 'nurnote-private-beta',
+    release_sequence: 2,
+    previous_package_sha256: pkgV1.package_sha256,
+    snapshot_kind: 'cumulative_additive',
+    revision_policy: {
+      canonical_sha256: 'UTF-8, recursively sorted keys, compact JSON, exclude top-level package_sha256',
+      fact_revision: 'prior facts incremented for syllabus metadata only; card revisions and Q&A unchanged',
+      missing_ids: 'not withdrawal',
+    },
+    date: '2026-12-11',
+    counts: {
+      facts: 2,
+      cards: 2,
+      distinct_candidate_ids: 2,
+      by_section: { 内科护理学: 2 },
+      by_subject: { 基础知识: 1, 专业实践能力: 1 },
+    },
+    facts: upgradedFacts,
+    // Keep cards at exact same revision=1 and identical front/back!
+    cards: pkgV1.cards,
+  });
+
+  // Verify Zod parsing preserves ALL new fields without stripping
+  const parsedV2 = parseExternalKnowledgePackage(JSON.stringify(pkgV2Raw));
+  assert.equal(parsedV2.ok, true);
+  if (!parsedV2.ok) return;
+  assert.equal(parsedV2.data.package_family, 'nurnote-private-beta');
+  assert.equal(parsedV2.data.release_sequence, 2);
+  assert.equal(parsedV2.data.previous_package_sha256, pkgV1.package_sha256);
+  assert.equal(parsedV2.data.snapshot_kind, 'cumulative_additive');
+  assert.equal(parsedV2.data.facts[0].subject, '基础知识');
+  assert.equal(parsedV2.data.facts[0].subject_code, '①');
+  assert.equal(parsedV2.data.facts[0].source_revision, 2);
+  assert.equal(parsedV2.data.facts[0].syllabus_evidence?.row_id, '203-p18-t1-r06');
+
+  const m2 = mergeExternalKnowledgePackage(
+    m1.nextCards,
+    m1.nextExternalKnowledge,
+    parsedV2.data,
+    t2,
+    { verifiedSha256: parsedV2.computedSha256 }
+  );
+  assert.equal(m2.ok, true, 'fact metadata upgrade with unchanged card Q&A must not trigger SAME_REVISION_CONFLICT');
+  if (!m2.ok) return;
+  assert.equal(m2.summary.updatedCards, 2);
+  assert.equal(m2.summary.relearnFlaggedCards, 0);
+
+  const card1AfterV2 = m2.nextCards.find((c) => c.id === makeNamespacedExternalCardId('card-hf-01'))!;
+  assert.equal(card1AfterV2.subject, '基础知识');
+  assert.equal(card1AfterV2.externalMeta?.subjectClassificationSource, 'explicit');
+  assert.equal(card1AfterV2.externalMeta?.subjectCode, '①');
+  assert.equal(card1AfterV2.externalMeta?.sourceRevision, 2);
+  assert.equal(card1AfterV2.externalMeta?.syllabusEvidence?.page, 18);
+  assert.equal(card1AfterV2.externalMeta?.needsRelearn, undefined);
+
+  // Mutating card back at same card.revision MUST STILL fail with SAME_REVISION_CONFLICT
+  const tamperedSameCardRev = signPackage({
+    ...pkgV2Raw,
+    cards: [{ ...pkgV1.cards[0], back: '未递增 card revision 却改动答案' }, pkgV1.cards[1]],
+  });
+  const mTampered = mergeExternalKnowledgePackage(
+    m2.nextCards,
+    m2.nextExternalKnowledge,
+    tamperedSameCardRev as ExternalKnowledgePackageInput,
+    t2
+  );
+  assert.equal(mTampered.ok, false);
+  if (!mTampered.ok) {
+    assert.equal(mTampered.code, 'SAME_REVISION_CONFLICT');
+  }
+});
+
+test('migrates legacy non-namespaced external cards to ext:: namespace while preserving FSRS, stars, pauses, activeSession, and feedback with zero duplicates', () => {
+  const defaults = createDefaultState();
+  const t1 = new Date('2026-12-10T08:00:00.000Z');
+  const t2 = new Date('2026-12-11T08:00:00.000Z');
+  const pkgV1 = makeSignedFixturePackage();
+  const m1 = mergeExternalKnowledgePackage(defaults.cards, defaults.externalKnowledge, pkgV1, t1);
+  assert.equal(m1.ok, true);
+  if (!m1.ok) return;
+
+  // Simulate legacy V1 persisted state where external cards did NOT have `ext::` prefix
+  const legacyCards = m1.nextCards.map((card) => {
+    if (card.source !== 'external-pack') return card;
+    const rawId = getExternalUpstreamCardId(card);
+    if (rawId === 'card-hf-01') {
+      const reviewed = reviewFlashcard(card, 'Good', t1);
+      return {
+        ...reviewed,
+        id: rawId, // Legacy unprefixed ID
+        starred: true,
+        externalMeta: reviewed.externalMeta
+          ? { ...reviewed.externalMeta, externalCardId: undefined, packageSeries: undefined }
+          : undefined,
+      };
+    }
+    return {
+      ...card,
+      id: rawId, // Legacy unprefixed ID
+      suspended: true,
+      suspendedReason: '旧版暂停卡片',
+      suspendedAt: t1.toISOString(),
+      externalMeta: card.externalMeta
+        ? { ...card.externalMeta, externalCardId: undefined, packageSeries: undefined }
+        : undefined,
+    };
+  });
+
+  const legacyFeedback = {
+    id: 'fb-legacy-1',
+    card_id: 'card-hf-01',
+    fact_id: 'fact:hf-01',
+    package_id: pkgV1.package_id,
+    schema_version: pkgV1.schema_version,
+    revision: 1,
+    origin_record_sha256: pkgV1.facts[0].origin_record_sha256,
+    category: '表述不清',
+    comment: '旧版反馈记录',
+    card_paused: false,
+    original_summary: {
+      front: pkgV1.cards[0].front,
+      back: pkgV1.cards[0].back,
+      subject: '专业知识' as NursingSubject,
+      chapter: '内科护理学 · 心力衰竭',
+    },
+    created_at: t1.toISOString(),
+  };
+
+  const legacyState = {
+    ...defaults,
+    seededVersion: 5,
+    cards: legacyCards,
+    activeSession: {
+      durationMin: 1 as const,
+      cardIds: ['card-hf-01'],
+      completedIds: [],
+      requeuedIds: [],
+      startedAt: t1.toISOString(),
+    },
+    externalKnowledge: {
+      ...m1.nextExternalKnowledge,
+      feedbacks: [legacyFeedback],
+    },
+  };
+
+  // 1. migrateStudyState normalizes legacy cards to `ext::`, remaps activeSession, preserves FSRS/stars/pauses/feedback
+  const migrated = migrateStudyState(legacyState, defaults);
+  const extCardsAfterMigrate = migrated.cards.filter((c) => c.source === 'external-pack');
+  assert.equal(extCardsAfterMigrate.length, 2);
+  assert.ok(extCardsAfterMigrate.every((c) => c.id.startsWith(EXTERNAL_CARD_ID_PREFIX)));
+
+  const migratedCard1 = extCardsAfterMigrate.find((c) => c.id === 'ext::card-hf-01')!;
+  const migratedCard2 = extCardsAfterMigrate.find((c) => c.id === 'ext::card-hf-02')!;
+  assert.equal(migratedCard1.fsrs.reps, 1);
+  assert.equal(migratedCard1.starred, true);
+  assert.equal(migratedCard2.suspended, true);
+  assert.equal(migratedCard2.suspendedReason, '旧版暂停卡片');
+  assert.deepEqual(migrated.activeSession?.cardIds, ['ext::card-hf-01']);
+  assert.equal(migrated.externalKnowledge?.feedbacks.length, 1);
+
+  // 2. Subsequent V0.2 upgrade merges cleanly with ZERO duplicates and retains all migrated history
+  const v2Facts = pkgV1.facts.map((f) => ({ ...f, revision: 2, exam_subjects: ['基础知识' as NursingSubject] }));
+  const pkgV2 = makeSignedFixturePackage({
+    schema_version: 'knowledge-beta-0.2',
+    package_id: 'nurnote-private-beta-20261211-v02-preview1',
+    package_family: 'nurnote-private-beta',
+    release_sequence: 2,
+    previous_package_sha256: pkgV1.package_sha256,
+    date: '2026-12-11',
+    facts: v2Facts,
+    cards: pkgV1.cards,
+  });
+  const m2 = mergeExternalKnowledgePackage(migrated.cards, migrated.externalKnowledge, pkgV2, t2, {
+    activeSession: migrated.activeSession,
+  });
+  assert.equal(m2.ok, true);
+  if (!m2.ok) return;
+  const extAfterV2 = m2.nextCards.filter((c) => c.source === 'external-pack');
+  assert.equal(extAfterV2.length, 2);
+  assert.equal(extAfterV2.find((c) => c.id === 'ext::card-hf-01')?.fsrs.reps, 1);
+  assert.equal(extAfterV2.find((c) => c.id === 'ext::card-hf-01')?.starred, true);
+  assert.equal(extAfterV2.find((c) => c.id === 'ext::card-hf-02')?.suspended, true);
+});
+
+// ============================================================================
+// 9. Conditional verification against REAL local private V0.1 (50) & V0.2-preview1 (160)
+//    (Local-only acceptance; cleanly skipped in public CI where private packs are excluded)
 // ============================================================================
 
 test('verifies real local private beta-0.1 pack (50 facts / 50 cards / 27 candidates / 4 sources) when present locally', (t) => {
-  if (!fs.existsSync(LOCAL_PRIVATE_BETA_PATH)) {
-    t.skip('Private beta pack is intentionally separated from public repository');
+  if (!fs.existsSync(LOCAL_PRIVATE_BETA_V01_PATH)) {
+    t.skip('Private beta-0.1 pack is intentionally separated from public repository');
     return;
   }
 
-  const raw = fs.readFileSync(LOCAL_PRIVATE_BETA_PATH, 'utf8');
+  const raw = fs.readFileSync(LOCAL_PRIVATE_BETA_V01_PATH, 'utf8');
   const parsed = parseExternalKnowledgePackage(raw);
   assert.equal(parsed.ok, true);
   if (!parsed.ok) return;
@@ -987,3 +1275,196 @@ test('verifies real local private beta-0.1 pack (50 facts / 50 cards / 27 candid
   );
   assert.ok(related.sameCandidate.length >= 2);
 });
+
+test('REAL acceptance: V0.1 (50) -> study/star/pause/feedback -> upgrade V0.2-preview1 (160) -> subject counts 58/23/71/8 -> idempotent re-import -> V0.1 downgrade blocked -> backup/restore', (t) => {
+  if (
+    !fs.existsSync(LOCAL_PRIVATE_BETA_V01_PATH) ||
+    !fs.existsSync(LOCAL_PRIVATE_BETA_V02_PREVIEW1_PATH)
+  ) {
+    t.skip('Private beta V0.1 / V0.2-preview1 packs are intentionally separated from public repository');
+    return;
+  }
+
+  const rawV1 = fs.readFileSync(LOCAL_PRIVATE_BETA_V01_PATH, 'utf8');
+  const rawV2 = fs.readFileSync(LOCAL_PRIVATE_BETA_V02_PREVIEW1_PATH, 'utf8');
+
+  const parsedV1 = parseExternalKnowledgePackage(rawV1);
+  const parsedV2 = parseExternalKnowledgePackage(rawV2);
+  assert.equal(parsedV1.ok, true, 'V0.1 SHA-256 & schema must verify');
+  assert.equal(parsedV2.ok, true, 'V0.2-preview1 SHA-256 & schema must verify');
+  if (!parsedV1.ok || !parsedV2.ok) return;
+
+  assert.equal(parsedV2.data.package_family, 'nurnote-private-beta');
+  assert.equal(parsedV2.data.release_sequence, 2);
+  assert.equal(parsedV2.data.previous_package_sha256, parsedV1.computedSha256);
+
+  const defaults = createDefaultState();
+  const t1 = new Date('2026-12-10T08:00:00.000Z');
+  const tStudy = new Date('2026-12-10T09:00:00.000Z');
+  const t2 = new Date('2026-12-11T08:00:00.000Z');
+
+  // 1. Import V0.1 (50 cards)
+  const m1 = mergeExternalKnowledgePackage(
+    defaults.cards,
+    defaults.externalKnowledge,
+    parsedV1.data,
+    t1,
+    { verifiedSha256: parsedV1.computedSha256 }
+  );
+  assert.equal(m1.ok, true);
+  if (!m1.ok) return;
+  assert.equal(m1.summary.addedCards, 50);
+
+  // 2. Simulate user actions on V0.1 cards: FSRS review, star, pause, and feedback
+  const studiedId = makeNamespacedExternalCardId('hf-card-ischemia');
+  const starredId = makeNamespacedExternalCardId(parsedV1.data.cards[1].id);
+  const pausedId = makeNamespacedExternalCardId(parsedV1.data.cards[2].id);
+
+  const progressedCards = m1.nextCards.map((c) => {
+    if (c.id === studiedId) {
+      return reviewFlashcard(c, 'Good', tStudy);
+    }
+    if (c.id === starredId) {
+      return { ...c, starred: true };
+    }
+    if (c.id === pausedId) {
+      return {
+        ...c,
+        suspended: true,
+        suspendedReason: '实测暂停核对',
+        suspendedAt: tStudy.toISOString(),
+      };
+    }
+    return c;
+  });
+
+  const studiedCardBefore = progressedCards.find((c) => c.id === studiedId)!;
+  const fbRes = createKnowledgeFeedbackRecord(
+    {
+      card: studiedCardBefore,
+      fact: m1.nextExternalKnowledge.facts[studiedCardBefore.externalMeta!.factId],
+      category: '表述不清',
+      comment: '真实 50->160 验收反馈记录',
+      pauseCard: false,
+    },
+    tStudy
+  );
+  assert.equal(fbRes.ok, true);
+  if (!fbRes.ok) return;
+
+  const storeAfterV1 = {
+    ...m1.nextExternalKnowledge,
+    feedbacks: [fbRes.record],
+  };
+
+  // 3. Upgrade to V0.2-preview1 (160 cards)
+  const m2 = mergeExternalKnowledgePackage(
+    progressedCards,
+    storeAfterV1,
+    parsedV2.data,
+    t2,
+    { verifiedSha256: parsedV2.computedSha256 }
+  );
+  assert.equal(m2.ok, true, `Upgrade 50->160 must succeed, got: ${m2.ok ? '' : m2.error}`);
+  if (!m2.ok) return;
+
+  assert.equal(m2.summary.packageSeries, 'nurnote-private-beta');
+  assert.equal(m2.summary.addedCards, 110);
+  assert.equal(m2.summary.updatedCards, 50);
+  assert.equal(m2.summary.relearnFlaggedCards, 0);
+
+  const extCards160 = m2.nextCards.filter((c) => c.source === 'external-pack');
+  assert.equal(extCards160.length, 160);
+  assert.equal(new Set(extCards160.map((c) => c.id)).size, 160, 'zero duplicate card IDs');
+
+  // Verify original 50 cards preserved FSRS, star, pause & feedback
+  const studiedAfter = extCards160.find((c) => c.id === studiedId)!;
+  const starredAfter = extCards160.find((c) => c.id === starredId)!;
+  const pausedAfter = extCards160.find((c) => c.id === pausedId)!;
+  assert.equal(studiedAfter.fsrs.reps, 1);
+  assert.equal(studiedAfter.fsrs.last_review, tStudy.toISOString());
+  assert.equal(starredAfter.starred, true);
+  assert.equal(pausedAfter.suspended, true);
+  assert.equal(pausedAfter.suspendedReason, '实测暂停核对');
+  assert.equal(m2.nextExternalKnowledge.feedbacks.length, 1);
+
+  // Verify ALL 160 cards have explicit subjects matching 58 / 23 / 71 / 8
+  assert.ok(extCards160.every((c) => c.externalMeta?.subjectClassificationSource === 'explicit'));
+  const subjectCounts: Record<NursingSubject, number> = {
+    基础知识: 0,
+    相关专业知识: 0,
+    专业知识: 0,
+    专业实践能力: 0,
+  };
+  for (const c of extCards160) {
+    subjectCounts[c.subject] += 1;
+  }
+  assert.deepEqual(subjectCounts, {
+    基础知识: 58,
+    相关专业知识: 23,
+    专业知识: 71,
+    专业实践能力: 8,
+  });
+
+  // Verify preserved upstream metadata on facts & package
+  const sampleFact = m2.nextExternalKnowledge.facts['fact:hf-draft-ischemia'];
+  assert.equal(sampleFact.subject, '基础知识');
+  assert.equal(sampleFact.subject_code, '①');
+  assert.equal(sampleFact.source_revision, 1);
+  assert.equal(sampleFact.syllabus_evidence?.row_id, '203-p18-t1-r06');
+  assert.equal(m2.nextExternalKnowledge.packages[0].release_sequence, 2);
+  assert.equal(m2.nextExternalKnowledge.packages[0].package_family, 'nurnote-private-beta');
+
+  // 4. Re-importing V0.2-preview1 (160) MUST be idempotent
+  const mIdem = mergeExternalKnowledgePackage(
+    m2.nextCards,
+    m2.nextExternalKnowledge,
+    parsedV2.data,
+    new Date('2026-12-11T10:00:00.000Z'),
+    { verifiedSha256: parsedV2.computedSha256 }
+  );
+  assert.equal(mIdem.ok, true);
+  if (mIdem.ok) {
+    assert.equal(mIdem.summary.idempotent, true);
+    assert.equal(mIdem.summary.addedCards, 0);
+    assert.equal(mIdem.summary.updatedCards, 0);
+    assert.equal(mIdem.summary.unchangedCards, 160);
+    assert.equal(mIdem.nextCards.filter((c) => c.source === 'external-pack').length, 160);
+  }
+
+  // 5. Importing old V0.1 (50) AFTER V0.2-preview1 (160) MUST be rejected with VERSION_DOWNGRADE
+  const mDowngrade = mergeExternalKnowledgePackage(
+    m2.nextCards,
+    m2.nextExternalKnowledge,
+    parsedV1.data,
+    new Date('2026-12-11T11:00:00.000Z'),
+    { verifiedSha256: parsedV1.computedSha256 }
+  );
+  assert.equal(mDowngrade.ok, false);
+  if (!mDowngrade.ok) {
+    assert.equal(mDowngrade.code, 'VERSION_DOWNGRADE');
+  }
+
+  // 6. Backup & restore round-trip preserves all 160 cards, metadata, and history
+  const backupObj = {
+    schemaVersion: 3,
+    exportedAt: t2.toISOString(),
+    data: {
+      ...defaults,
+      cards: m2.nextCards,
+      externalKnowledge: m2.nextExternalKnowledge,
+    },
+  };
+  const backupParsed = StudyBackupSchema.safeParse(backupObj);
+  assert.equal(backupParsed.success, true);
+  if (backupParsed.success) {
+    const restored = migrateStudyState(
+      backupParsed.data.data as unknown as Partial<PersistedState>,
+      defaults
+    );
+    assert.equal(restored.cards.filter((c) => c.source === 'external-pack').length, 160);
+    assert.equal(restored.externalKnowledge?.facts['fact:hf-draft-ischemia']?.subject_code, '①');
+    assert.equal(restored.cards.find((c) => c.id === studiedId)?.fsrs.reps, 1);
+  }
+});
+

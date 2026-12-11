@@ -54,7 +54,9 @@ interface ExternalKnowledgeExplorerProps {
   cards: StudyFlashcard[];
   storageUsage?: StorageUsageSnapshot;
   initialCandidateId?: string | null;
-  onImportExternalJson: (rawText: string) => ExternalPackageImportResult;
+  onImportExternalJson: (
+    rawText: string
+  ) => ExternalPackageImportResult | Promise<ExternalPackageImportResult>;
   onSetCardSuspended: (cardId: string, suspended: boolean, reason?: string) => void;
   onSubmitFeedback: (input: {
     cardId: string;
@@ -261,9 +263,10 @@ export const ExternalKnowledgeExplorer: React.FC<ExternalKnowledgeExplorerProps>
       return;
     }
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       const text = typeof reader.result === 'string' ? reader.result : '';
-      handleImportResult(onImportExternalJson(text));
+      const result = await onImportExternalJson(text);
+      handleImportResult(result);
       if (fileInputRef.current) fileInputRef.current.value = '';
     };
     reader.readAsText(file);
@@ -279,7 +282,8 @@ export const ExternalKnowledgeExplorer: React.FC<ExternalKnowledgeExplorerProps>
         throw new Error(`无法读取受控分发知识包（HTTP ${res.status}）`);
       }
       const rawText = await res.text();
-      handleImportResult(onImportExternalJson(rawText));
+      const result = await onImportExternalJson(rawText);
+      handleImportResult(result);
     } catch (err) {
       setImportBanner({
         type: 'err',
@@ -448,7 +452,8 @@ export const ExternalKnowledgeExplorer: React.FC<ExternalKnowledgeExplorerProps>
                 <>
                   <span>·</span>
                   <span className="font-mono-num text-slate-400">
-                    本机已用 {formatStorageBytes(storageUsage.usedBytes)}/{formatStorageBytes(storageUsage.hardLimitBytes)}
+                    {storageUsage.backend === 'indexeddb' ? 'IndexedDB' : 'LocalStorage'} 已用{' '}
+                    {formatStorageBytes(storageUsage.usedBytes)}/{formatStorageBytes(storageUsage.hardLimitBytes)}
                   </span>
                 </>
               )}

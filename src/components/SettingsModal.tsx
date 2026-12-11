@@ -56,8 +56,10 @@ interface SettingsModalProps {
   storageUsage?: StorageUsageSnapshot;
   onClose: () => void;
   onExportBackup: () => string;
-  onImportBackup: (rawText: string) => BackupImportResult;
-  onImportExternalKnowledge?: (rawText: string) => ExternalPackageImportResult;
+  onImportBackup: (rawText: string) => BackupImportResult | Promise<BackupImportResult>;
+  onImportExternalKnowledge?: (
+    rawText: string
+  ) => ExternalPackageImportResult | Promise<ExternalPackageImportResult>;
   onExportFeedbackJson?: () => string;
   onAuthChanged?: (status: AuthStatusPayload) => void;
   onOpenPermissionGuide?: () => void;
@@ -211,9 +213,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (!file) return;
     setBackupMsg(null);
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       const text = typeof reader.result === 'string' ? reader.result : '';
-      const result = onImportBackup(text);
+      const result = await onImportBackup(text);
       if (result.ok) {
         setBackupMsg({
           type: 'ok',
@@ -256,9 +258,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (!file || !onImportExternalKnowledge) return;
     setExtMsg(null);
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       const text = typeof reader.result === 'string' ? reader.result : '';
-      const result = onImportExternalKnowledge(text);
+      const result = await onImportExternalKnowledge(text);
       setExtMsg(formatExternalImportMessage(result));
       if (extPackInputRef.current) extPackInputRef.current.value = '';
     };
@@ -273,7 +275,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       const res = await fetch(controlledPackUrl, { cache: 'no-store' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const raw = await res.text();
-      const result = onImportExternalKnowledge(raw);
+      const result = await onImportExternalKnowledge(raw);
       setExtMsg(formatExternalImportMessage(result));
     } catch {
       setExtMsg({ type: 'err', text: '读取受控分发知识包失败，请改用本地 JSON 导入。' });
@@ -591,7 +593,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div className="rounded-2xl bg-[#F6F9F9] dark:bg-[#0E171B] border border-slate-200/80 dark:border-slate-800 p-3 space-y-2 text-xs">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-medium text-slate-700 dark:text-slate-200">
-                  LocalStorage 已用容量
+                  {storageUsage.backend === 'indexeddb'
+                    ? 'IndexedDB 已用容量'
+                    : 'LocalStorage 已用容量'}
                 </span>
                 <span className="font-mono-num text-slate-600 dark:text-slate-300 tabular-nums">
                   {formatStorageBytes(storageUsage.usedBytes)} / {formatStorageBytes(storageUsage.hardLimitBytes)} ({storageUsage.usagePercent}%)
@@ -619,7 +623,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 }`}
               >
                 {storageUsage.warningMessage ??
-                  '当前本地容量充足；已通过统一存储适配层管理读写，为后续迁入 IndexedDB 预留接口。'}
+                  (storageUsage.backend === 'indexeddb'
+                    ? '已启用 IndexedDB 事务存储（支持数千张大规模知识库，旧 LocalStorage 数据自动迁移），支持失败回滚与 JSON 备份恢复。'
+                    : '当前环境降级使用 LocalStorage 存储；建议及时导出 JSON 备份。')}
               </p>
             </div>
           )}

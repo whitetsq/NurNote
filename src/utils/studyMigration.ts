@@ -11,7 +11,12 @@ import type {
   StudyProfile,
 } from '../types/study';
 import { PersistedStateSchema } from '../schemas/aiSchemas';
-import { createEmptyExternalKnowledgeStore } from './externalKnowledge';
+import {
+  createEmptyExternalKnowledgeStore,
+  derivePackageSeries,
+  EXTERNAL_CARD_ID_PREFIX,
+  makeNamespacedExternalCardId,
+} from './externalKnowledge';
 import { getTodayDateKey } from './studyStats';
 
 export const STORAGE_KEY = 'hushi_banxue_state_v1';
@@ -165,6 +170,45 @@ export function migrateStudyState(
     mergedCards = defaults.cards;
   }
 
+  // Normalize legacy non-namespaced external-pack cards (`<rawId>` -> `ext::<rawId>`)
+  // while strictly preserving FSRS history, stars, pauses, activeSession links, and feedback matches.
+  const legacyExternalIdRemap = new Map<string, string>();
+  const existingNamespacedExternalIds = new Set(
+    mergedCards
+      .filter((c) => c.source === 'external-pack' && c.id.startsWith(EXTERNAL_CARD_ID_PREFIX))
+      .map((c) => c.id)
+  );
+  const dedupedCards: StudyFlashcard[] = [];
+  for (const card of mergedCards) {
+    if (card.source === 'external-pack' && !card.id.startsWith(EXTERNAL_CARD_ID_PREFIX)) {
+      const rawId = card.externalMeta?.externalCardId ?? card.id;
+      const namespacedId = makeNamespacedExternalCardId(rawId);
+      legacyExternalIdRemap.set(card.id, namespacedId);
+      if (existingNamespacedExternalIds.has(namespacedId)) {
+        // Deduplicate: skip stale unprefixed duplicate if namespaced card is already present
+        continue;
+      }
+      existingNamespacedExternalIds.add(namespacedId);
+      dedupedCards.push({
+        ...card,
+        id: namespacedId,
+        externalMeta: card.externalMeta
+          ? {
+              ...card.externalMeta,
+              externalCardId: rawId,
+              packageSeries: derivePackageSeries(
+                card.externalMeta.packageId,
+                card.externalMeta.packageSeries
+              ),
+            }
+          : undefined,
+      });
+    } else {
+      dedupedCards.push(card);
+    }
+  }
+  mergedCards = dedupedCards;
+
   const seedEntryMap = new Map(defaults.knowledgeEntries.map((e) => [e.id, e]));
   let mergedKnowledge: KnowledgeEntry[];
   if (Array.isArray(raw.knowledgeEntries) && raw.knowledgeEntries.length > 0) {
@@ -215,17 +259,26 @@ export function migrateStudyState(
       )
       .map((c) => c.id)
   );
+  const remapSessionId = (id: string) => legacyExternalIdRemap.get(id) ?? id;
   let safeSession: ActiveReviewSession | null = null;
   if (raw.activeSession && Array.isArray(raw.activeSession.cardIds)) {
     const validCardIds = Array.from(
-      new Set(raw.activeSession.cardIds.filter((id) => activeCardIdSet.has(id)))
+      new Set(raw.activeSession.cardIds.map(remapSessionId).filter((id) => activeCardIdSet.has(id)))
     );
     const validCardIdSet = new Set(validCardIds);
     const validCompleted = Array.from(
-      new Set((raw.activeSession.completedIds ?? []).filter((id) => validCardIdSet.has(id)))
+      new Set(
+        (raw.activeSession.completedIds ?? [])
+          .map(remapSessionId)
+          .filter((id) => validCardIdSet.has(id))
+      )
     );
     const validRequeued = Array.from(
-      new Set((raw.activeSession.requeuedIds ?? []).filter((id) => validCardIdSet.has(id)))
+      new Set(
+        (raw.activeSession.requeuedIds ?? [])
+          .map(remapSessionId)
+          .filter((id) => validCardIdSet.has(id))
+      )
     );
     if (validCardIds.length > 0 && validCompleted.length < validCardIds.length) {
       safeSession = {
@@ -241,10 +294,23 @@ export function migrateStudyState(
   const mergedExternalKnowledge: ExternalKnowledgeStore = raw.externalKnowledge
     ? {
         packages: Array.isArray(raw.externalKnowledge.packages)
-          ? raw.externalKnowledge.packages
+          ? raw.externalKnowledge.packages.map((p) => ({
+              ...p,
+              package_series: derivePackageSeries(p.package_id, p.package_series, p.package_family),
+            }))
           : [],
         sources: raw.externalKnowledge.sources ?? {},
-        facts: raw.externalKnowledge.facts ?? {},
+        facts: Object.fromEntries(
+          Object.entries(raw.externalKnowledge.facts ?? {}).map(([k, fact]) => [
+            k,
+            fact.package_id && !fact.package_series
+              ? {
+                  ...fact,
+                  package_series: derivePackageSeries(fact.package_id, fact.package_series),
+                }
+              : fact,
+          ])
+        ),
         feedbacks: Array.isArray(raw.externalKnowledge.feedbacks)
           ? raw.externalKnowledge.feedbacks
           : [],
@@ -266,26 +332,13 @@ export function migrateStudyState(
 }
 
 /**
- * Safely load persisted state without overwriting corrupted user data.
- * If JSON is corrupt OR structurally invalid (e.g. valid JSON with broken inner objects),
- * copies the raw text into CORRUPT_BACKUP_KEY and signals the UI to pause auto-save until user action.
+ * Safely parse, validate, and migrate a raw persisted JSON string (shared by LocalStorage & IndexedDB).
  */
-export function loadPersistedStateSafely(
-  storage: StorageLike | null,
+export function parsePersistedStateRawSafely(
+  raw: string | null | undefined,
   defaults: PersistedState,
   todayKey: string = getTodayDateKey()
 ): SafeLoadResult {
-  if (!storage) {
-    return { state: defaults, corruptBackupRaw: null };
-  }
-
-  let raw: string | null = null;
-  try {
-    raw = storage.getItem(STORAGE_KEY);
-  } catch {
-    return { state: defaults, corruptBackupRaw: null };
-  }
-
   if (!raw) {
     return { state: defaults, corruptBackupRaw: null };
   }
@@ -317,16 +370,43 @@ export function loadPersistedStateSafely(
       corruptBackupRaw: null,
     };
   } catch {
-    try {
-      storage.setItem(CORRUPT_BACKUP_KEY, raw);
-    } catch {
-      // Ignore secondary storage error if quota is full
-    }
     return {
       state: defaults,
       corruptBackupRaw: raw,
     };
   }
+}
+
+/**
+ * Safely load persisted state without overwriting corrupted user data.
+ * If JSON is corrupt OR structurally invalid (e.g. valid JSON with broken inner objects),
+ * copies the raw text into CORRUPT_BACKUP_KEY and signals the UI to pause auto-save until user action.
+ */
+export function loadPersistedStateSafely(
+  storage: StorageLike | null,
+  defaults: PersistedState,
+  todayKey: string = getTodayDateKey()
+): SafeLoadResult {
+  if (!storage) {
+    return { state: defaults, corruptBackupRaw: null };
+  }
+
+  let raw: string | null = null;
+  try {
+    raw = storage.getItem(STORAGE_KEY);
+  } catch {
+    return { state: defaults, corruptBackupRaw: null };
+  }
+
+  const res = parsePersistedStateRawSafely(raw, defaults, todayKey);
+  if (res.corruptBackupRaw !== null) {
+    try {
+      storage.setItem(CORRUPT_BACKUP_KEY, res.corruptBackupRaw);
+    } catch {
+      // Ignore secondary storage error if quota is full
+    }
+  }
+  return res;
 }
 
 /**

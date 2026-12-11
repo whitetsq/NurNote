@@ -1,10 +1,10 @@
 import { CORRUPT_BACKUP_KEY, STORAGE_KEY, type StorageLike } from './studyMigration';
 
 /**
- * Maximum raw JSON size accepted for a single external knowledge package import (4 MiB UTF-8).
- * Prevents oversized files from freezing the browser or exhausting LocalStorage quota.
+ * Maximum raw JSON size accepted for a single external knowledge package import (16 MiB UTF-8).
+ * Supports multi-thousand card knowledge packs persisted in IndexedDB while protecting memory.
  */
-export const MAX_EXTERNAL_IMPORT_BYTES = 4 * 1024 * 1024;
+export const MAX_EXTERNAL_IMPORT_BYTES = 16 * 1024 * 1024;
 
 /**
  * LocalStorage soft warning threshold (~3.0 MiB in UTF-16 bytes) and hard pre-flight cap (~4.5 MiB).
@@ -88,11 +88,12 @@ export function buildStorageUsageSnapshot(
         ? 'warning'
         : 'ok';
 
+  const engineLabel = backend === 'indexeddb' ? 'IndexedDB' : 'LocalStorage';
   const warningMessage =
     level === 'critical'
-      ? '本地存储已达安全上限，无法继续写入大规模知识包，请先在「设置」导出 JSON 备份或清理数据。'
+      ? `本地存储（${engineLabel}）已达安全上限，无法继续写入大规模知识包，请先在「设置」导出 JSON 备份或清理数据。`
       : level === 'warning'
-        ? '本地存储容量已接近预警阈值，建议在「设置」中先导出 JSON 备份以防写入受限。'
+        ? `本地存储（${engineLabel}）容量已接近预警阈值，建议在「设置」中先导出 JSON 备份以防写入受限。`
         : undefined;
 
   return {

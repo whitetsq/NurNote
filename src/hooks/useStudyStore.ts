@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { SEED_KNOWLEDGE_ENTRIES } from '../data/knowledgeDictionarySeed';
 import {
   createSeedFlashcards,
@@ -32,6 +32,7 @@ import {
   type ExternalPackageMergeSummary,
 } from '../utils/externalKnowledge';
 import { createStudyFlashcard, reviewFlashcard } from '../utils/fsrsEngine';
+import { createBrowserStudyStorageAdapter } from '../utils/indexedDbStorage';
 import {
   buildTimedReviewQueue,
   createCardDraftFromEntry,
@@ -42,12 +43,10 @@ import {
   CURRENT_SEED_VERSION,
   loadPersistedStateSafely,
   migrateStudyState,
+  parsePersistedStateRawSafely,
   type PersistedState,
 } from '../utils/studyMigration';
-import {
-  createBrowserLocalStorageAdapter,
-  type StorageUsageSnapshot,
-} from '../utils/studyStorage';
+import type { StorageUsageSnapshot } from '../utils/studyStorage';
 import { getTodayDateKey, updateStreakOnActivity } from '../utils/studyStats';
 
 export type { PersistedState, ExternalPackageMergeSummary, StorageUsageSnapshot };
@@ -121,7 +120,7 @@ function loadInitialBundle(): { state: PersistedState; corruptBackupRaw: string 
 }
 
 export function useStudyStore() {
-  const [storageAdapter] = useState(createBrowserLocalStorageAdapter);
+  const [storageAdapter] = useState(createBrowserStudyStorageAdapter);
   const [initialBundle] = useState(loadInitialBundle);
   const [state, setState] = useState<PersistedState>(initialBundle.state);
   const [corruptBackupRaw, setCorruptBackupRaw] = useState<string | null>(
@@ -131,19 +130,74 @@ export function useStudyStore() {
   const [storageUsage, setStorageUsage] = useState<StorageUsageSnapshot>(() =>
     storageAdapter.measureUsage()
   );
+  const [storageHydrated, setStorageHydrated] = useState<boolean>(
+    () => !storageAdapter.isAsyncHydrationRequired
+  );
 
-  // Guard: NEVER overwrite localStorage automatically while a corrupt backup awaits user export or reset
+  const latestStateRef = useRef<PersistedState>(state);
+  latestStateRef.current = state;
+  const lastCommittedStateRef = useRef<PersistedState | null>(null);
+
+  // Hydrate authoritative study state from IndexedDB on mount (and auto-migrate legacy LocalStorage data)
   useEffect(() => {
-    if (corruptBackupRaw !== null) return;
-    const serialized = JSON.stringify(state);
-    const writeRes = storageAdapter.saveRaw(serialized);
-    setStorageUsage(writeRes.usage);
-    if (writeRes.ok) {
-      setStorageError(null);
-    } else {
-      setStorageError(writeRes.error);
+    if (!storageAdapter.isAsyncHydrationRequired) {
+      setStorageHydrated(true);
+      return;
     }
-  }, [state, corruptBackupRaw, storageAdapter]);
+
+    let cancelled = false;
+    void (async () => {
+      const hydrated = await storageAdapter.hydrateAsync();
+      if (cancelled) return;
+
+      if (hydrated.raw !== null) {
+        const parsed = parsePersistedStateRawSafely(hydrated.raw, createDefaultState());
+        if (parsed.corruptBackupRaw !== null) {
+          await storageAdapter.saveCorruptBackupAsync(parsed.corruptBackupRaw);
+          if (cancelled) return;
+          setCorruptBackupRaw(parsed.corruptBackupRaw);
+          setState(parsed.state);
+        } else {
+          lastCommittedStateRef.current = parsed.state;
+          setCorruptBackupRaw(null);
+          setState(parsed.state);
+        }
+      }
+      setStorageUsage(hydrated.usage);
+      setStorageHydrated(true);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [storageAdapter]);
+
+  // Guard: NEVER overwrite storage automatically before IndexedDB hydration completes
+  // or while a corrupt backup awaits user export or reset.
+  useEffect(() => {
+    if (!storageHydrated) return;
+    if (corruptBackupRaw !== null) return;
+    if (lastCommittedStateRef.current === state) {
+      lastCommittedStateRef.current = null;
+      return;
+    }
+
+    let cancelled = false;
+    const serialized = JSON.stringify(state);
+    void storageAdapter.saveRawAsync(serialized).then((writeRes) => {
+      if (cancelled) return;
+      setStorageUsage(writeRes.usage);
+      if (writeRes.ok) {
+        setStorageError(null);
+      } else {
+        setStorageError(writeRes.error);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [state, corruptBackupRaw, storageHydrated, storageAdapter]);
 
   // Sync dark mode class on <html>
   useEffect(() => {
@@ -160,14 +214,18 @@ export function useStudyStore() {
   }, []);
 
   const confirmResetCorruptStorage = useCallback(() => {
-    storageAdapter.clearCorruptBackup();
-    const writeRes = storageAdapter.saveRaw(JSON.stringify(state));
-    setStorageUsage(writeRes.usage);
-    if (!writeRes.ok) {
-      setStorageError(writeRes.error);
-    }
-    setCorruptBackupRaw(null);
-  }, [state, storageAdapter]);
+    void (async () => {
+      await storageAdapter.clearCorruptBackupAsync();
+      const writeRes = await storageAdapter.saveRawAsync(JSON.stringify(latestStateRef.current));
+      setStorageUsage(writeRes.usage);
+      if (!writeRes.ok) {
+        setStorageError(writeRes.error);
+      } else {
+        setStorageError(null);
+      }
+      setCorruptBackupRaw(null);
+    })();
+  }, [storageAdapter]);
 
   const setShiftMode = useCallback((shiftMode: ShiftMode) => {
     setState((prev) => ({
@@ -497,22 +555,23 @@ export function useStudyStore() {
   );
 
   const importExternalKnowledgeJson = useCallback(
-    (rawText: string): ExternalPackageImportResult => {
+    async (rawText: string): Promise<ExternalPackageImportResult> => {
       const parsed = parseExternalKnowledgePackage(rawText);
       if (!parsed.ok) {
         return { ok: false, code: parsed.code, error: parsed.error };
       }
 
+      const currentState = latestStateRef.current;
       const now = new Date();
       const merged = mergeExternalKnowledgePackage(
-        state.cards,
-        state.externalKnowledge,
+        currentState.cards,
+        currentState.externalKnowledge,
         parsed.data,
         now,
         {
           verifiedSha256: parsed.computedSha256,
           integrityNote: parsed.integrityNote,
-          activeSession: state.activeSession,
+          activeSession: currentState.activeSession,
         }
       );
 
@@ -521,16 +580,17 @@ export function useStudyStore() {
       }
 
       const nextState: PersistedState = {
-        ...state,
+        ...currentState,
         cards: merged.nextCards,
         activeSession: merged.nextActiveSession,
         externalKnowledge: merged.nextExternalKnowledge,
       };
 
-      // Atomic pre-flight persistence check: refuse commit if storage quota would be exceeded
+      // Atomic transactional write: commit to IndexedDB/storage BEFORE updating React state so failure rolls back cleanly
       if (corruptBackupRaw === null) {
-        const writeRes = storageAdapter.saveRaw(JSON.stringify(nextState));
+        const writeRes = await storageAdapter.saveRawAsync(JSON.stringify(nextState));
         if (!writeRes.ok) {
+          setStorageError(writeRes.error);
           return {
             ok: false,
             code: writeRes.code,
@@ -538,12 +598,15 @@ export function useStudyStore() {
           };
         }
         setStorageUsage(writeRes.usage);
+        setStorageError(null);
       }
 
+      lastCommittedStateRef.current = nextState;
+      latestStateRef.current = nextState;
       setState(nextState);
       return { ok: true, summary: merged.summary };
     },
-    [state, corruptBackupRaw, storageAdapter]
+    [corruptBackupRaw, storageAdapter]
   );
 
   const submitKnowledgeFeedback = useCallback(
@@ -867,69 +930,77 @@ export function useStudyStore() {
     return JSON.stringify(payload, null, 2);
   }, [state]);
 
-  const importBackupJson = useCallback((rawText: string): BackupImportResult => {
-    let parsedJson: unknown;
-    try {
-      parsedJson = JSON.parse(rawText);
-    } catch {
-      return { ok: false, error: '文件不是有效的 JSON 格式，请检查是否选错备份文件。' };
-    }
+  const importBackupJson = useCallback(
+    async (rawText: string): Promise<BackupImportResult> => {
+      let parsedJson: unknown;
+      try {
+        parsedJson = JSON.parse(rawText);
+      } catch {
+        return { ok: false, error: '文件不是有效的 JSON 格式，请检查是否选错备份文件。' };
+      }
 
-    const validated = StudyBackupSchema.safeParse(parsedJson);
-    if (!validated.success) {
-      const firstIssue = validated.error.issues[0]?.message;
+      const validated = StudyBackupSchema.safeParse(parsedJson);
+      if (!validated.success) {
+        const firstIssue = validated.error.issues[0]?.message;
+        return {
+          ok: false,
+          error: firstIssue
+            ? `备份校验未通过：${firstIssue}`
+            : '备份文件结构校验未通过，未覆盖当前学习数据。',
+        };
+      }
+
+      const { data, schemaVersion } = validated.data;
+      const defaults = createDefaultState();
+      // Run the EXACT SAME unified migration pipeline so v1/v2 backups receive v3/v4/ext:: enrichment cleanly
+      const migrated = migrateStudyState(
+        {
+          seededVersion: data.seededVersion ?? (schemaVersion <= 1 ? 1 : 2),
+          profile: data.profile,
+          knowledgeEntries: data.knowledgeEntries as KnowledgeEntry[] | undefined,
+          cards: data.cards as StudyFlashcard[],
+          mistakes: data.mistakes as unknown as MistakeRecord[],
+          cases: data.cases as unknown as ClinicalCase[],
+          podcasts: data.podcasts as unknown as PodcastEpisode[],
+          daily: data.daily,
+          activeSession: data.activeSession ?? null,
+          externalKnowledge: data.externalKnowledge,
+        },
+        defaults
+      );
+
+      const writeRes = await storageAdapter.saveRawAsync(JSON.stringify(migrated));
+      if (!writeRes.ok) {
+        setStorageError(writeRes.error);
+        return {
+          ok: false,
+          error: writeRes.error,
+        };
+      }
+
+      await storageAdapter.clearCorruptBackupAsync();
+      setStorageUsage(writeRes.usage);
+      setStorageError(null);
+      setCorruptBackupRaw(null);
+      lastCommittedStateRef.current = migrated;
+      latestStateRef.current = migrated;
+      setState(migrated);
+
       return {
-        ok: false,
-        error: firstIssue
-          ? `备份校验未通过：${firstIssue}`
-          : '备份文件结构校验未通过，未覆盖当前学习数据。',
+        ok: true,
+        cardCount: migrated.cards.length,
+        mistakeCount: migrated.mistakes.length,
       };
-    }
-
-    const { data, schemaVersion } = validated.data;
-    const defaults = createDefaultState();
-    // Run the EXACT SAME unified migration pipeline so v1/v2 backups receive v3/v4 enrichment cleanly
-    const migrated = migrateStudyState(
-      {
-        seededVersion: data.seededVersion ?? (schemaVersion <= 1 ? 1 : 2),
-        profile: data.profile,
-        knowledgeEntries: data.knowledgeEntries as KnowledgeEntry[] | undefined,
-        cards: data.cards as StudyFlashcard[],
-        mistakes: data.mistakes as unknown as MistakeRecord[],
-        cases: data.cases as unknown as ClinicalCase[],
-        podcasts: data.podcasts as unknown as PodcastEpisode[],
-        daily: data.daily,
-        activeSession: data.activeSession ?? null,
-        externalKnowledge: data.externalKnowledge,
-      },
-      defaults
-    );
-
-    const writeRes = storageAdapter.saveRaw(JSON.stringify(migrated));
-    if (!writeRes.ok) {
-      return {
-        ok: false,
-        error: writeRes.error,
-      };
-    }
-
-    storageAdapter.clearCorruptBackup();
-    setStorageUsage(writeRes.usage);
-    setCorruptBackupRaw(null);
-    setState(migrated);
-
-    return {
-      ok: true,
-      cardCount: migrated.cards.length,
-      mistakeCount: migrated.mistakes.length,
-    };
-  }, [storageAdapter]);
+    },
+    [storageAdapter]
+  );
 
   return {
     ...state,
     externalKnowledge: state.externalKnowledge ?? createEmptyExternalKnowledgeStore(),
     storageError,
     storageUsage,
+    storageHydrated,
     corruptBackupRaw,
     dismissStorageError,
     confirmResetCorruptStorage,

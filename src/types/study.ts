@@ -65,9 +65,26 @@ export interface ExternalRevocationEntry {
   revoked_at?: string;
 }
 
+export interface ExternalSyllabusEvidence {
+  mapping_status?: string;
+  page?: number;
+  row_id?: string;
+  subject_anchor_row?: string;
+  [key: string]: unknown;
+}
+
+export interface ExternalRevisionPolicy {
+  canonical_sha256?: string;
+  fact_revision?: string;
+  missing_ids?: string;
+  origin_record_sha256?: string;
+  [key: string]: unknown;
+}
+
 export interface ExternalKnowledgeFact {
   id: string;
   revision: number;
+  source_revision?: number;
   candidate_id: string;
   candidate_path: string[];
   requirement: string;
@@ -78,8 +95,11 @@ export interface ExternalKnowledgeFact {
   exam_alignment: string;
   distribution: string;
   production_release_status: string;
+  subject?: NursingSubject;
+  subject_code?: string;
   exam_subjects?: NursingSubject[];
   exam_subject?: NursingSubject;
+  syllabus_evidence?: ExternalSyllabusEvidence;
   status?: ExternalLifecycleStatus;
   lifecycle_status?: ExternalLifecycleStatus;
   revoked_reason?: string;
@@ -114,7 +134,12 @@ export interface ExternalFeedbackContract {
 export interface ExternalKnowledgePackageInput {
   schema_version: string;
   package_id: string;
+  package_family?: string;
   package_series?: string;
+  release_sequence?: number;
+  previous_package_sha256?: string | null;
+  snapshot_kind?: string;
+  revision_policy?: ExternalRevisionPolicy;
   date: string;
   language: string;
   target_exam?: string;
@@ -128,6 +153,7 @@ export interface ExternalKnowledgePackageInput {
     cards?: number;
     distinct_candidate_ids?: number;
     by_section?: Record<string, number>;
+    by_subject?: Record<string, number>;
   };
   sources: Record<string, ExternalKnowledgeSource>;
   facts: ExternalKnowledgeFact[];
@@ -140,7 +166,12 @@ export interface ExternalKnowledgePackageInput {
 
 export interface ImportedExternalPackageMeta {
   package_id: string;
+  package_family?: string;
   package_series?: string;
+  release_sequence?: number;
+  previous_package_sha256?: string;
+  snapshot_kind?: string;
+  revision_policy?: ExternalRevisionPolicy;
   schema_version: string;
   date: string;
   language: string;
@@ -157,6 +188,7 @@ export interface ImportedExternalPackageMeta {
     cards: number;
     distinct_candidate_ids: number;
     by_section: Record<string, number>;
+    by_subject?: Record<string, number>;
   };
   feedback_contract: ExternalFeedbackContract;
   importedAt: string;
@@ -168,11 +200,13 @@ export interface ExternalCardMeta {
   externalCardId?: string;
   packageId: string;
   packageSeries?: string;
+  releaseSequence?: number;
   schemaVersion: string;
   factId: string;
   cardType: string;
   revision: number;
   factRevision: number;
+  sourceRevision?: number;
   originRecordSha256: string;
   candidateId: string;
   candidatePath: string[];
@@ -184,6 +218,12 @@ export interface ExternalCardMeta {
   feedbackEnabled: boolean;
   /** All exam subjects associated with this card (supports multi-subject membership) */
   examSubjects?: NursingSubject[];
+  /** Explicit subjects declared directly on the card record itself (separated from fact-derived subjects) */
+  cardExplicitSubjects?: NursingSubject[];
+  /** Syllabus subject code such as ①/②/③/④ preserved from upstream fact */
+  subjectCode?: string;
+  /** Syllabus mapping evidence preserved from upstream fact */
+  syllabusEvidence?: ExternalSyllabusEvidence;
   /** Explicit from package vs keyword-inferred fallback for legacy beta-0.1 data */
   subjectClassificationSource?: ExternalSubjectClassificationSource;
   /** Upstream lifecycle status */

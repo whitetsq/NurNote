@@ -53,9 +53,28 @@ export const ExternalRevocationEntrySchema = z.object({
   revoked_at: z.string().trim().max(80).optional(),
 });
 
+export const ExternalSyllabusEvidenceSchema = z
+  .object({
+    mapping_status: z.string().trim().max(160).optional(),
+    page: z.number().int().min(0).optional(),
+    row_id: z.string().trim().max(120).optional(),
+    subject_anchor_row: z.string().trim().max(120).optional(),
+  })
+  .passthrough();
+
+export const ExternalRevisionPolicySchema = z
+  .object({
+    canonical_sha256: z.string().trim().max(400).optional(),
+    fact_revision: z.string().trim().max(400).optional(),
+    missing_ids: z.string().trim().max(200).optional(),
+    origin_record_sha256: z.string().trim().max(400).optional(),
+  })
+  .passthrough();
+
 export const ExternalKnowledgeFactSchema = z.object({
   id: z.string().trim().min(1).max(180),
   revision: z.number().int().min(1),
+  source_revision: z.number().int().min(1).optional(),
   candidate_id: z.string().trim().min(1).max(160),
   candidate_path: z.array(z.string().trim().min(1).max(160)).min(1).max(8),
   requirement: z.string().trim().min(1).max(40),
@@ -66,8 +85,11 @@ export const ExternalKnowledgeFactSchema = z.object({
   exam_alignment: z.string().trim().min(1).max(160),
   distribution: z.string().trim().min(1).max(120),
   production_release_status: z.string().trim().min(1).max(80),
+  subject: ExternalNursingSubjectSchema.optional(),
+  subject_code: z.string().trim().max(24).optional(),
   exam_subjects: z.array(ExternalNursingSubjectSchema).min(1).max(4).optional(),
   exam_subject: ExternalNursingSubjectSchema.optional(),
+  syllabus_evidence: ExternalSyllabusEvidenceSchema.optional(),
   status: ExternalLifecycleStatusSchema.optional(),
   lifecycle_status: ExternalLifecycleStatusSchema.optional(),
   revoked_reason: z.string().trim().max(400).optional(),
@@ -103,7 +125,17 @@ export const ExternalKnowledgePackageInputSchema = z
   .object({
     schema_version: z.string().trim().min(1).max(80),
     package_id: z.string().trim().min(1).max(160),
+    package_family: z.string().trim().min(1).max(160).optional(),
     package_series: z.string().trim().min(1).max(160).optional(),
+    release_sequence: z.number().int().min(0).optional(),
+    previous_package_sha256: z
+      .string()
+      .trim()
+      .regex(/^[a-f0-9]{64}$/i, 'previous_package_sha256 必须为 64 位十六进制 SHA-256 摘要')
+      .nullable()
+      .optional(),
+    snapshot_kind: z.string().trim().max(80).optional(),
+    revision_policy: ExternalRevisionPolicySchema.optional(),
     date: z.string().trim().min(1).max(40),
     language: z.string().trim().min(1).max(30),
     target_exam: z.string().trim().max(160).optional(),
@@ -121,6 +153,7 @@ export const ExternalKnowledgePackageInputSchema = z
         cards: z.number().int().min(0).optional(),
         distinct_candidate_ids: z.number().int().min(0).optional(),
         by_section: z.record(z.string(), z.number().int().min(0)).optional(),
+        by_subject: z.record(z.string(), z.number().int().min(0)).optional(),
       })
       .optional(),
     sources: z.record(z.string().min(1), ExternalKnowledgeSourceSchema),
@@ -195,7 +228,12 @@ export const ExternalKnowledgePackageInputSchema = z
 
 export const ImportedExternalPackageMetaSchema = z.object({
   package_id: z.string().trim().min(1).max(160),
+  package_family: z.string().trim().max(160).optional(),
   package_series: z.string().trim().max(160).optional(),
+  release_sequence: z.number().int().min(0).optional(),
+  previous_package_sha256: z.string().trim().max(128).optional(),
+  snapshot_kind: z.string().trim().max(80).optional(),
+  revision_policy: ExternalRevisionPolicySchema.optional(),
   schema_version: z.string().trim().min(1).max(80),
   date: z.string().trim().min(1).max(40),
   language: z.string().trim().min(1).max(30),
@@ -212,6 +250,7 @@ export const ImportedExternalPackageMetaSchema = z.object({
     cards: z.number().int().min(0),
     distinct_candidate_ids: z.number().int().min(0),
     by_section: z.record(z.string(), z.number().int().min(0)),
+    by_subject: z.record(z.string(), z.number().int().min(0)).optional(),
   }),
   feedback_contract: ExternalFeedbackContractSchema,
   importedAt: z.string().min(1),
@@ -222,11 +261,13 @@ export const ExternalCardMetaSchema = z.object({
   externalCardId: z.string().trim().max(180).optional(),
   packageId: z.string().trim().min(1).max(160),
   packageSeries: z.string().trim().max(160).optional(),
+  releaseSequence: z.number().int().min(0).optional(),
   schemaVersion: z.string().trim().min(1).max(80),
   factId: z.string().trim().min(1).max(180),
   cardType: z.string().trim().min(1).max(40),
   revision: z.number().int().min(1),
   factRevision: z.number().int().min(1),
+  sourceRevision: z.number().int().min(1).optional(),
   originRecordSha256: z.string().trim().min(1).max(128),
   candidateId: z.string().trim().min(1).max(160),
   candidatePath: z.array(z.string().trim().min(1).max(160)).min(1).max(8),
@@ -237,6 +278,9 @@ export const ExternalCardMetaSchema = z.object({
   productionReleaseStatus: z.string().trim().min(1).max(80),
   feedbackEnabled: z.boolean(),
   examSubjects: z.array(ExternalNursingSubjectSchema).min(1).max(4).optional(),
+  cardExplicitSubjects: z.array(ExternalNursingSubjectSchema).max(4).optional(),
+  subjectCode: z.string().trim().max(24).optional(),
+  syllabusEvidence: ExternalSyllabusEvidenceSchema.optional(),
   subjectClassificationSource: ExternalSubjectClassificationSourceSchema.optional(),
   lifecycleStatus: ExternalLifecycleStatusSchema.optional(),
   revokedReason: z.string().trim().max(400).optional(),

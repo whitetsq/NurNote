@@ -112,7 +112,9 @@ interface KnowledgeDictionaryViewProps {
     entry: KnowledgeEntry,
     kind: CardKind
   ) => { added: boolean; duplicateCardId?: string; createdCard?: StudyFlashcard };
-  onImportExternalJson?: (rawText: string) => ExternalPackageImportResult;
+  onImportExternalJson?: (
+    rawText: string
+  ) => ExternalPackageImportResult | Promise<ExternalPackageImportResult>;
   onSetCardSuspended?: (cardId: string, suspended: boolean, reason?: string) => void;
   onSubmitFeedback?: (input: {
     cardId: string;
