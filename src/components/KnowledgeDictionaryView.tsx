@@ -38,6 +38,7 @@ import {
   searchKnowledgeEntries,
 } from '../utils/knowledgeSearch';
 import { ExternalKnowledgeExplorer } from './ExternalKnowledgeExplorer';
+import type { StorageUsageSnapshot } from '../utils/studyStorage';
 
 interface EditableComparisonDraft {
   titleA: string;
@@ -75,6 +76,7 @@ interface KnowledgeDictionaryViewProps {
   entries: KnowledgeEntry[];
   cards: StudyFlashcard[];
   externalKnowledge?: ExternalKnowledgeStore;
+  storageUsage?: StorageUsageSnapshot;
   initialMode?: 'dictionary' | 'external';
   initialCandidateId?: string | null;
   initialQuery?: string;
@@ -205,6 +207,7 @@ export const KnowledgeDictionaryView: React.FC<KnowledgeDictionaryViewProps> = (
   entries,
   cards,
   externalKnowledge,
+  storageUsage,
   initialMode = 'dictionary',
   initialCandidateId = null,
   initialQuery = '',
@@ -546,6 +549,7 @@ export const KnowledgeDictionaryView: React.FC<KnowledgeDictionaryViewProps> = (
         <ExternalKnowledgeExplorer
           externalKnowledge={externalKnowledge}
           cards={cards}
+          storageUsage={storageUsage}
           initialCandidateId={initialCandidateId}
           onImportExternalJson={onImportExternalJson}
           onSetCardSuspended={onSetCardSuspended}

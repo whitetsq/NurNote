@@ -24,7 +24,11 @@ import type {
   StudyFlashcard,
   StudyProfile,
 } from '../types/study';
-import { computeSubjectMastery, getDueCards } from '../utils/fsrsEngine';
+import {
+  computeSubjectMastery,
+  getDueCards,
+  isFlashcardRevoked,
+} from '../utils/fsrsEngine';
 import {
   MICRO_SESSION_PRESETS,
   searchAllStudyItems,
@@ -83,8 +87,17 @@ export const TodayView: React.FC<TodayViewProps> = ({
 
   const now = new Date();
   const dueTotal = getDueCards(cards, now).length;
-  const suspendedCount = cards.filter((c) => c.suspended).length;
+  const revokedCount = cards.filter((c) => isFlashcardRevoked(c)).length;
+  const suspendedCount = cards.filter((c) => c.suspended && !isFlashcardRevoked(c)).length;
+  const activeCardCount = cards.length - suspendedCount - revokedCount;
   const externalCards = cards.filter((c) => c.source === 'external-pack');
+  const externalRevokedCount = externalCards.filter((c) => isFlashcardRevoked(c)).length;
+  const externalSuspendedCount = externalCards.filter(
+    (c) => c.suspended && !isFlashcardRevoked(c)
+  ).length;
+  const externalRelearnCount = externalCards.filter(
+    (c) => !c.suspended && !isFlashcardRevoked(c) && Boolean(c.externalMeta?.needsRelearn)
+  ).length;
   const externalDueCount = getDueCards(externalCards, now).length;
   const latestExternalPkg = externalKnowledge?.packages[0] ?? null;
   const externalFactCount = externalKnowledge ? Object.keys(externalKnowledge.facts).length : 0;
@@ -290,8 +303,16 @@ export const TodayView: React.FC<TodayViewProps> = ({
                 </h2>
                 <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                   {dueTotal > 0
-                    ? `共 ${cards.length - suspendedCount} 张有效记忆卡${
-                        suspendedCount > 0 ? `（另暂停 ${suspendedCount} 张）` : ''
+                    ? `共 ${activeCardCount} 张有效记忆卡${
+                        suspendedCount > 0 ? `（另暂停 ${suspendedCount} 张` : ''
+                      }${
+                        revokedCount > 0
+                          ? suspendedCount > 0
+                            ? `、已撤回 ${revokedCount} 张）`
+                            : `（另已撤回 ${revokedCount} 张）`
+                          : suspendedCount > 0
+                          ? '）'
+                          : ''
                       } · FSRS 间隔排序`
                     : `今日已复习 ${daily.cardsReviewed} 张`}
                 </p>
@@ -558,7 +579,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
                 四科记忆分布
               </span>
               <span className="text-slate-400 tabular-nums">
-                共 {cards.length - suspendedCount} 张{suspendedCount > 0 ? '有效' : ''}卡
+                共 {activeCardCount} 张{suspendedCount > 0 || revokedCount > 0 ? '有效' : ''}卡
               </span>
             </div>
             {subjectStats.map((stat) => (
@@ -615,7 +636,9 @@ export const TodayView: React.FC<TodayViewProps> = ({
                 <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                   已接入 <span className="font-mono-num text-slate-700 dark:text-slate-200">{latestExternalPkg.schema_version}</span> ·{' '}
                   {externalFactCount} 条事实 · {externalCards.length} 张卡（{externalDueCount} 待复习
-                  {suspendedCount > 0 ? ` · ${suspendedCount} 已暂停` : ''}）
+                  {externalRelearnCount > 0 ? ` · ${externalRelearnCount} 待重学` : ''}
+                  {externalSuspendedCount > 0 ? ` · ${externalSuspendedCount} 已暂停` : ''}
+                  {externalRevokedCount > 0 ? ` · ${externalRevokedCount} 已撤回` : ''}）
                   {externalFeedbackCount > 0 ? ` · ${externalFeedbackCount} 条反馈` : ''}
                 </p>
               ) : (

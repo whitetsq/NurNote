@@ -7,3 +7,5 @@ release-output
 !.env.example
 .git
 .playwright-cli
+.private-packs
+public/assets/aistudio

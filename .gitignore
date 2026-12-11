@@ -19,3 +19,8 @@ resources/
 *.key
 nurnote-signing/
 签名信息.txt
+
+# Private trial knowledge packs & local test artifacts (NEVER commit to public repo)
+.private-packs/
+.playwright-cli/
+public/assets/aistudio/

@@ -577,6 +577,7 @@ export default function App() {
                 entries={store.knowledgeEntries}
                 cards={store.cards}
                 externalKnowledge={store.externalKnowledge}
+                storageUsage={store.storageUsage}
                 initialMode={knowledgeModeHint}
                 initialCandidateId={knowledgeCandidateHint}
                 initialQuery={knowledgeQueryHint}
@@ -656,6 +657,7 @@ export default function App() {
         <SettingsModal
           currentVersion={currentVersion}
           externalKnowledge={store.externalKnowledge}
+          storageUsage={store.storageUsage}
           onClose={() => setShowSettings(false)}
           onExportBackup={store.exportBackupJson}
           onImportBackup={store.importBackupJson}

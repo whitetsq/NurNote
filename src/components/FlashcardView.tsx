@@ -38,13 +38,20 @@ import {
 import { apiFetch } from '../utils/apiClient';
 import {
   formatExamAlignmentLabel,
+  formatLifecycleStatusLabel,
   formatReleaseStatusLabel,
   formatReviewStatusLabel,
   getExternalSection,
+  getExternalUpstreamCardId,
   getRelatedExternalKnowledge,
+  isCardRevoked,
   isProductionReleaseBlocked,
 } from '../utils/externalKnowledge';
-import { getDueCards, getSchedulingPreview } from '../utils/fsrsEngine';
+import {
+  cardMatchesSubject,
+  getDueCards,
+  getSchedulingPreview,
+} from '../utils/fsrsEngine';
 import {
   CARD_KIND_LABELS,
   filterFlashcardsByQuery,
@@ -189,6 +196,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
   );
   const [searchQuery, setSearchQuery] = useState(initialSearchQuery);
   const [revealed, setRevealed] = useState(false);
+  const [showPreviousAnswer, setShowPreviousAnswer] = useState(false);
   const [revealedBlanks, setRevealedBlanks] = useState<Record<number, boolean>>({});
   const [browseIndex, setBrowseIndex] = useState(0);
   const [feedbackCard, setFeedbackCard] = useState<StudyFlashcard | null>(null);
@@ -229,7 +237,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
     [cards]
   );
   const suspendedCardCount = useMemo(
-    () => cards.filter((c) => c.suspended).length,
+    () => cards.filter((c) => c.suspended || isCardRevoked(c)).length,
     [cards]
   );
   const externalSections = useMemo(() => {
@@ -249,7 +257,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
       return activeSession.cardIds
         .filter((id) => !completed.has(id))
         .map((id) => cardMap.get(id))
-        .filter((c): c is StudyFlashcard => c !== undefined && !c.suspended);
+        .filter((c): c is StudyFlashcard => c !== undefined && !c.suspended && !isCardRevoked(c));
     }
 
     let pool = cards;
@@ -274,16 +282,16 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
     let list: StudyFlashcard[];
     if (deckMode === 'suspended') {
       list = pool.filter((c) => {
-        if (!c.suspended) return false;
-        if (subjectFilter !== '全部' && c.subject !== subjectFilter) return false;
+        if (!c.suspended && !isCardRevoked(c)) return false;
+        if (!cardMatchesSubject(c, subjectFilter)) return false;
         return true;
       });
     } else if (deckMode === 'due') {
       list = getDueCards(pool, now, subjectFilter);
     } else {
       list = pool.filter((c) => {
-        if (c.suspended) return false;
-        if (subjectFilter !== '全部' && c.subject !== subjectFilter) return false;
+        if (c.suspended || isCardRevoked(c)) return false;
+        if (!cardMatchesSubject(c, subjectFilter)) return false;
         if (deckMode === 'starred' && !c.starred) return false;
         return true;
       });
@@ -343,6 +351,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
 
   const resetCardViewState = () => {
     setRevealed(false);
+    setShowPreviousAnswer(false);
     setRevealedBlanks({});
     setEditingCardId(null);
   };
@@ -722,7 +731,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                   { id: 'all', label: '全部卡片' },
                   { id: 'starred', label: '收藏' },
                   ...(suspendedCardCount > 0 || deckMode === 'suspended'
-                    ? [{ id: 'suspended', label: `已暂停 (${suspendedCardCount})` }]
+                    ? [{ id: 'suspended', label: `暂停 / 撤回 (${suspendedCardCount})` }]
                     : []),
                 ].map((item) => (
                   <button
@@ -870,7 +879,14 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                       {CARD_KIND_LABELS[currentKind]}
                     </span>
                     <span aria-hidden="true">·</span>
-                    <span>{currentCard.subject}</span>
+                    <span>
+                      {currentCard.externalMeta?.subjectClassificationSource === 'inferred'
+                        ? `推断分类 · ${currentCard.subject}`
+                        : currentCard.externalMeta?.examSubjects &&
+                          currentCard.externalMeta.examSubjects.length > 1
+                        ? currentCard.externalMeta.examSubjects.join(' / ')
+                        : currentCard.subject}
+                    </span>
                     <span aria-hidden="true">·</span>
                     <span className="truncate">{currentCard.chapter}</span>
                     {provenance && (
@@ -934,22 +950,56 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                   </div>
                 )}
 
-                {currentCard.suspended && (
-                  <div className="mt-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/60 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-800 dark:text-rose-200">
-                    <span>
-                      已暂停此卡{currentCard.suspendedReason ? `（${currentCard.suspendedReason}）` : ''}
-                    </span>
-                    {onSetCardSuspended && (
-                      <button
-                        type="button"
-                        onClick={() => onSetCardSuspended(currentCard.id, false)}
-                        className="min-h-[30px] px-2.5 rounded-lg bg-white dark:bg-[#131C21] border border-rose-200 dark:border-rose-800 text-xs font-semibold text-[#0E746D] dark:text-[#5EEAD4] inline-flex items-center gap-1"
-                      >
-                        <PlayCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>恢复学习</span>
-                      </button>
-                    )}
+                {isCardRevoked(currentCard) ? (
+                  <div className="mt-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-900/70 px-3 py-2 text-xs text-rose-800 dark:text-rose-200 leading-relaxed">
+                    <strong className="font-semibold">
+                      {formatLifecycleStatusLabel(currentCard.externalMeta?.lifecycleStatus)}：
+                    </strong>
+                    此卡已被上游知识库撤回，不再进入任何 FSRS 复习队列
+                    {currentCard.externalMeta?.revokedReason
+                      ? `（${currentCard.externalMeta.revokedReason}）`
+                      : ''}
+                    {currentCard.externalMeta?.supersededBy
+                      ? ` · 替代项：${currentCard.externalMeta.supersededBy}`
+                      : ''}
                   </div>
+                ) : (
+                  <>
+                    {currentCard.externalMeta?.needsRelearn && (
+                      <div className="mt-3 rounded-xl bg-[#EEF5F4] dark:bg-[#132629] border border-[#0E746D]/40 dark:border-[#2DD4BF]/40 px-3 py-2 text-xs text-[#0B5E58] dark:text-[#5EEAD4] flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-medium">
+                          答案已实质修订 · 建议重新学习（已保留原复习记录，完成一次复习后解除提醒）
+                        </span>
+                        {revealed && currentCard.externalMeta.previousBack && (
+                          <button
+                            type="button"
+                            onClick={() => setShowPreviousAnswer((v) => !v)}
+                            className="font-semibold underline underline-offset-2 shrink-0"
+                          >
+                            {showPreviousAnswer ? '隐藏原答案' : '对比修订前答案'}
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {currentCard.suspended && (
+                      <div className="mt-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/60 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-800 dark:text-rose-200">
+                        <span>
+                          已暂停此卡{currentCard.suspendedReason ? `（${currentCard.suspendedReason}）` : ''}
+                        </span>
+                        {onSetCardSuspended && (
+                          <button
+                            type="button"
+                            onClick={() => onSetCardSuspended(currentCard.id, false)}
+                            className="min-h-[30px] px-2.5 rounded-lg bg-white dark:bg-[#131C21] border border-rose-200 dark:border-rose-800 text-xs font-semibold text-[#0E746D] dark:text-[#5EEAD4] inline-flex items-center gap-1"
+                          >
+                            <PlayCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>恢复学习</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </>
                 )}
 
                 {/* Front Prompt */}
@@ -1247,6 +1297,16 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                             <p className="mt-1.5 text-[15px] text-slate-800 dark:text-slate-200 leading-relaxed">
                               {currentCard.back}
                             </p>
+                            {showPreviousAnswer && currentCard.externalMeta?.previousBack && (
+                              <p className="mt-2 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-900/60 px-3 py-2 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                                <span className="font-semibold text-amber-800 dark:text-amber-300">
+                                  修订前答案：
+                                </span>
+                                <span className="line-through decoration-rose-400/70">
+                                  {currentCard.externalMeta.previousBack}
+                                </span>
+                              </p>
+                            )}
                             {currentFact && currentFact.statement !== currentCard.back && (
                               <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
                                 原始知识事实：{currentFact.statement}
@@ -1267,7 +1327,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                                     <span>反馈纠错</span>
                                   </button>
                                 )}
-                                {onSetCardSuspended && (
+                                {onSetCardSuspended && !isCardRevoked(currentCard) && (
                                   <button
                                     type="button"
                                     onClick={() => {
@@ -1499,6 +1559,10 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                     <Eye className="w-4 h-4" aria-hidden="true" />
                     <span>显示答案</span>
                   </button>
+                ) : isCardRevoked(currentCard) ? (
+                  <p className="text-center text-xs font-medium text-rose-700 dark:text-rose-300 py-2">
+                    该卡片已撤回并移出 FSRS 排程，仅保留历史记录供追溯
+                  </p>
                 ) : (
                   <div className="grid grid-cols-4 gap-2">
                     {RATING_BUTTONS.map((btn) => (
@@ -1580,7 +1644,8 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                     if (deckMode === 'due') {
                       setDeckMode('all');
                       const allFiltered = cards.filter((c) => {
-                        if (subjectFilter !== '全部' && c.subject !== subjectFilter) return false;
+                        if (c.suspended || isCardRevoked(c)) return false;
+                        if (!cardMatchesSubject(c, subjectFilter)) return false;
                         if (cardKindFilter !== '全部' && (c.cardKind ?? 'concept') !== cardKindFilter)
                           return false;
                         return true;
@@ -1977,7 +2042,9 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
           }
           feedbackContract={externalKnowledge?.packages[0]?.feedback_contract}
           cardFeedbacks={(externalKnowledge?.feedbacks ?? []).filter(
-            (f) => f.card_id === feedbackCard.id
+            (f) =>
+              f.card_id === feedbackCard.id ||
+              f.card_id === getExternalUpstreamCardId(feedbackCard)
           )}
           totalFeedbackCount={externalKnowledge?.feedbacks.length ?? 0}
           onSubmitFeedback={(input) => {

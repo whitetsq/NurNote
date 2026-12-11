@@ -145,8 +145,23 @@ export function getSchedulingPreview(
   };
 }
 
+export function isFlashcardRevoked(flashcard: StudyFlashcard): boolean {
+  const status = flashcard.externalMeta?.lifecycleStatus;
+  return status === 'revoked' || status === 'superseded';
+}
+
+export function cardMatchesSubject(
+  flashcard: StudyFlashcard,
+  subject: NursingSubject | '全部'
+): boolean {
+  if (subject === '全部') return true;
+  if (flashcard.subject === subject) return true;
+  if (flashcard.externalMeta?.examSubjects?.includes(subject)) return true;
+  return false;
+}
+
 export function isCardDue(flashcard: StudyFlashcard, now: Date = new Date()): boolean {
-  if (flashcard.suspended) return false;
+  if (flashcard.suspended || isFlashcardRevoked(flashcard)) return false;
   return new Date(flashcard.fsrs.due).getTime() <= now.getTime();
 }
 
@@ -157,16 +172,18 @@ export function getDueCards(
 ): StudyFlashcard[] {
   return cards
     .filter((c) => {
-      if (subjectFilter && subjectFilter !== '全部' && c.subject !== subjectFilter) {
+      if (subjectFilter && subjectFilter !== '全部' && !cardMatchesSubject(c, subjectFilter)) {
         return false;
       }
       return isCardDue(c, now);
     })
     .sort((a, b) => {
-      // Prioritize lapses / learning cards before brand-new cards
-      const aLapse = a.fsrs.lapses > 0 ? 0 : a.fsrs.reps > 0 ? 1 : 2;
-      const bLapse = b.fsrs.lapses > 0 ? 0 : b.fsrs.reps > 0 ? 1 : 2;
-      if (aLapse !== bLapse) return aLapse - bLapse;
+      // Prioritize relearn-flagged / lapsed / learning cards before brand-new cards
+      const aPriority =
+        a.externalMeta?.needsRelearn || a.fsrs.lapses > 0 ? 0 : a.fsrs.reps > 0 ? 1 : 2;
+      const bPriority =
+        b.externalMeta?.needsRelearn || b.fsrs.lapses > 0 ? 0 : b.fsrs.reps > 0 ? 1 : 2;
+      if (aPriority !== bPriority) return aPriority - bPriority;
       return new Date(a.fsrs.due).getTime() - new Date(b.fsrs.due).getTime();
     });
 }
@@ -185,16 +202,22 @@ export function computeSubjectMastery(
   now: Date = new Date()
 ): SubjectMasteryStat[] {
   return NURSING_SUBJECTS.map((subject) => {
-    const subCards = cards.filter((c) => c.subject === subject && !c.suspended);
+    const subCards = cards.filter(
+      (c) => cardMatchesSubject(c, subject) && !c.suspended && !isFlashcardRevoked(c)
+    );
     const totalCards = subCards.length;
     const dueCards = subCards.filter((c) => isCardDue(c, now)).length;
-    // Considered mastered when FSRS stability >= 3 days or scheduled_days >= 3 and state is Review
+    // Considered mastered when FSRS stability >= 3 days or scheduled_days >= 3, state is Review, AND not awaiting relearn
     const masteredCards = subCards.filter(
-      (c) => c.fsrs.state === State.Review && (c.fsrs.stability >= 3 || c.fsrs.scheduled_days >= 3)
+      (c) =>
+        !c.externalMeta?.needsRelearn &&
+        c.fsrs.state === State.Review &&
+        (c.fsrs.stability >= 3 || c.fsrs.scheduled_days >= 3)
     ).length;
     const lapseCount = subCards.reduce((sum, c) => sum + c.fsrs.lapses, 0);
-    // Weighted mastery: partial credit for reviewed cards + full credit for stable cards
+    // Weighted mastery: partial credit for reviewed cards + full credit for stable cards (never full credit if needsRelearn)
     const scoreSum = subCards.reduce((sum, c) => {
+      if (c.externalMeta?.needsRelearn) return sum + 0.3;
       if (c.fsrs.state === State.Review && c.fsrs.stability >= 3) return sum + 1;
       if (c.fsrs.reps > 0) return sum + 0.45;
       return sum + 0.08; // baseline familiarity

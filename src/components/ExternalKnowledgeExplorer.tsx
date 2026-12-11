@@ -29,20 +29,30 @@ import type {
 } from '../types/study';
 import {
   buildExternalTaxonomy,
-  DEFAULT_EXTERNAL_BETA_PACK_URL,
   formatExamAlignmentLabel,
+  formatLifecycleStatusLabel,
   formatReleaseStatusLabel,
   formatReviewStatusLabel,
+  getControlledKnowledgePackUrl,
+  getExternalUpstreamCardId,
   getRelatedExternalKnowledge,
+  isCardRevoked,
   isProductionReleaseBlocked,
   type ExternalCandidatePointGroup,
 } from '../utils/externalKnowledge';
+import { SHA256_INTEGRITY_DISCLAIMER } from '../utils/canonicalSha256';
 import { isCardDue } from '../utils/fsrsEngine';
+import {
+  formatStorageBytes,
+  MAX_EXTERNAL_IMPORT_BYTES,
+  type StorageUsageSnapshot,
+} from '../utils/studyStorage';
 import { KnowledgeFeedbackModal, triggerJsonDownload } from './KnowledgeFeedbackModal';
 
 interface ExternalKnowledgeExplorerProps {
   externalKnowledge: ExternalKnowledgeStore;
   cards: StudyFlashcard[];
+  storageUsage?: StorageUsageSnapshot;
   initialCandidateId?: string | null;
   onImportExternalJson: (rawText: string) => ExternalPackageImportResult;
   onSetCardSuspended: (cardId: string, suspended: boolean, reason?: string) => void;
@@ -63,6 +73,7 @@ interface ExternalKnowledgeExplorerProps {
 export const ExternalKnowledgeExplorer: React.FC<ExternalKnowledgeExplorerProps> = ({
   externalKnowledge,
   cards,
+  storageUsage,
   initialCandidateId = null,
   onImportExternalJson,
   onSetCardSuspended,
@@ -71,6 +82,7 @@ export const ExternalKnowledgeExplorer: React.FC<ExternalKnowledgeExplorerProps>
   onStartExternalReview,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const controlledPackUrl = getControlledKnowledgePackUrl();
   const [importingSample, setImportingSample] = useState(false);
   const [importBanner, setImportBanner] = useState<{
     type: 'ok' | 'err';
@@ -80,20 +92,34 @@ export const ExternalKnowledgeExplorer: React.FC<ExternalKnowledgeExplorerProps>
   const [query, setQuery] = useState('');
   const [sectionFilter, setSectionFilter] = useState<string>('全部学科');
   const [chapterFilter, setChapterFilter] = useState<string>('全部章节');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'due' | 'suspended'>('all');
+  const [statusFilter, setStatusFilter] = useState<
+    'all' | 'due' | 'relearn' | 'suspended' | 'revoked'
+  >('all');
   const [selectedCandidateId, setSelectedCandidateId] = useState<string | null>(
     initialCandidateId
   );
   const [mobileShowDetail, setMobileShowDetail] = useState(Boolean(initialCandidateId));
   const [feedbackCard, setFeedbackCard] = useState<StudyFlashcard | null>(null);
+  const [expandedDiffs, setExpandedDiffs] = useState<Record<string, boolean>>({});
 
   const now = new Date();
   const externalCards = useMemo(
     () => cards.filter((c) => c.source === 'external-pack'),
     [cards]
   );
+  const revokedExternalCards = useMemo(
+    () => externalCards.filter((c) => isCardRevoked(c)),
+    [externalCards]
+  );
   const suspendedExternalCards = useMemo(
-    () => externalCards.filter((c) => c.suspended),
+    () => externalCards.filter((c) => c.suspended && !isCardRevoked(c)),
+    [externalCards]
+  );
+  const relearnExternalCards = useMemo(
+    () =>
+      externalCards.filter(
+        (c) => !c.suspended && !isCardRevoked(c) && Boolean(c.externalMeta?.needsRelearn)
+      ),
     [externalCards]
   );
   const dueExternalCount = useMemo(
@@ -132,7 +158,9 @@ export const ExternalKnowledgeExplorer: React.FC<ExternalKnowledgeExplorerProps>
         if (chapterFilter !== '全部章节' && ch.chapter !== chapterFilter) continue;
         for (const cand of ch.candidates) {
           if (statusFilter === 'due' && cand.dueCount === 0) continue;
+          if (statusFilter === 'relearn' && cand.relearnCount === 0) continue;
           if (statusFilter === 'suspended' && cand.suspendedCount === 0) continue;
+          if (statusFilter === 'revoked' && cand.revokedCount === 0) continue;
 
           if (q) {
             const corpus = [
@@ -203,9 +231,20 @@ export const ExternalKnowledgeExplorer: React.FC<ExternalKnowledgeExplorerProps>
       return;
     }
     const s = res.summary;
+    if (s.idempotent) {
+      setImportBanner({
+        type: 'ok',
+        text: `幂等导入校验通过（${s.packageId} · ${s.schemaVersion} · SHA-256 已验）：内容与本地一致，保留全部 ${s.unchangedCards} 张卡片与 FSRS 学习历史，未重复写入。`,
+      });
+      return;
+    }
+    const extras: string[] = [];
+    if (s.relearnFlaggedCards > 0) extras.push(`${s.relearnFlaggedCards} 张答案实质修订待重学`);
+    if (s.revokedCards > 0) extras.push(`${s.revokedCards} 张已撤回移出队列`);
+    const extraText = extras.length > 0 ? `（${extras.join('，')}）` : '';
     const detail = s.isUpdate
-      ? `增量更新完成（${s.packageId} · ${s.schemaVersion}）：新增 ${s.addedCards} 张卡、更新 ${s.updatedCards} 张卡、保持 ${s.unchangedCards} 张卡不变，原有 FSRS 学习进度与暂停/收藏状态已完整保留。`
-      : `导入完成（${s.packageId} · ${s.schemaVersion}）：已接入 ${s.addedFacts} 条知识事实、${s.addedCards} 张学习卡片、${s.distinctCandidateIds} 个候选考点、${s.totalSources} 个来源证据。`;
+      ? `增量更新完成（${s.packageId} · ${s.schemaVersion} · SHA-256 完整性已验）：新增 ${s.addedCards} 张卡、更新 ${s.updatedCards} 张卡、保持 ${s.unchangedCards} 张卡不变${extraText}，原有 FSRS 学习进度与暂停/收藏/反馈状态已完整保留。`
+      : `导入完成（${s.packageId} · ${s.schemaVersion} · SHA-256 完整性已验）：已接入 ${s.addedFacts} 条知识事实、${s.addedCards} 张学习卡片、${s.distinctCandidateIds} 个候选考点、${s.totalSources} 个来源证据${extraText}。`;
     setImportBanner({ type: 'ok', text: detail });
   };
 
@@ -213,6 +252,14 @@ export const ExternalKnowledgeExplorer: React.FC<ExternalKnowledgeExplorerProps>
     const file = e.target.files?.[0];
     if (!file) return;
     setImportBanner(null);
+    if (file.size > MAX_EXTERNAL_IMPORT_BYTES) {
+      setImportBanner({
+        type: 'err',
+        text: `所选文件体积 ${formatStorageBytes(file.size)} 超过单次导入上限（${formatStorageBytes(MAX_EXTERNAL_IMPORT_BYTES)}），请拆分后导入。`,
+      });
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       const text = typeof reader.result === 'string' ? reader.result : '';
@@ -222,20 +269,21 @@ export const ExternalKnowledgeExplorer: React.FC<ExternalKnowledgeExplorerProps>
     reader.readAsText(file);
   };
 
-  const handleLoadAttachedBetaPack = async () => {
+  const handleLoadControlledPack = async () => {
+    if (!controlledPackUrl) return;
     setImportBanner(null);
     setImportingSample(true);
     try {
-      const res = await fetch(DEFAULT_EXTERNAL_BETA_PACK_URL, { cache: 'no-store' });
+      const res = await fetch(controlledPackUrl, { cache: 'no-store' });
       if (!res.ok) {
-        throw new Error(`无法读取随附试学包（HTTP ${res.status}）`);
+        throw new Error(`无法读取受控分发知识包（HTTP ${res.status}）`);
       }
       const rawText = await res.text();
       handleImportResult(onImportExternalJson(rawText));
     } catch (err) {
       setImportBanner({
         type: 'err',
-        text: err instanceof Error ? err.message : '加载外部知识库试学包失败，请重试。',
+        text: err instanceof Error ? err.message : '加载受控分发知识包失败，请改用本地 JSON 导入。',
       });
     } finally {
       setImportingSample(false);
@@ -293,21 +341,23 @@ export const ExternalKnowledgeExplorer: React.FC<ExternalKnowledgeExplorerProps>
               className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#0E746D] text-white text-xs font-semibold hover:bg-[#0B5E58] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
             >
               <Upload className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>导入 / 增量更新 JSON</span>
+              <span>导入 / 增量更新本地 JSON</span>
             </button>
-            <button
-              type="button"
-              onClick={handleLoadAttachedBetaPack}
-              disabled={importingSample}
-              className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[#CBE0DD] dark:border-[#1E3B40] bg-[#EEF5F4] dark:bg-[#132629] text-[#0E746D] dark:text-[#5EEAD4] text-xs font-semibold hover:bg-[#E0EFED] dark:hover:bg-[#173135] disabled:opacity-60 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
-            >
-              {importingSample ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
-              ) : (
-                <Database className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              )}
-              <span>{latestPackage ? '重新校验首版试学包' : '载入首版试学包 (beta-0.1)'}</span>
-            </button>
+            {controlledPackUrl && (
+              <button
+                type="button"
+                onClick={handleLoadControlledPack}
+                disabled={importingSample}
+                className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[#CBE0DD] dark:border-[#1E3B40] bg-[#EEF5F4] dark:bg-[#132629] text-[#0E746D] dark:text-[#5EEAD4] text-xs font-semibold hover:bg-[#E0EFED] dark:hover:bg-[#173135] disabled:opacity-60 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                {importingSample ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
+                ) : (
+                  <Database className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                )}
+                <span>从受控分发地址同步</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={handleDownloadAllFeedback}
@@ -319,6 +369,23 @@ export const ExternalKnowledgeExplorer: React.FC<ExternalKnowledgeExplorerProps>
             </button>
           </div>
         </div>
+
+        {/* Local Storage Capacity Warning / Quiet Meter */}
+        {storageUsage && storageUsage.level !== 'ok' && (
+          <div
+            role="alert"
+            className={`rounded-xl px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2 ${
+              storageUsage.level === 'critical'
+                ? 'bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-rose-800 dark:text-rose-200'
+                : 'bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-amber-900 dark:text-amber-200'
+            }`}
+          >
+            <span>{storageUsage.warningMessage}</span>
+            <span className="font-mono-num shrink-0">
+              {formatStorageBytes(storageUsage.usedBytes)} / {formatStorageBytes(storageUsage.hardLimitBytes)}
+            </span>
+          </div>
+        )}
 
         {/* Import / Export Status Feedback */}
         {importBanner && (
@@ -365,11 +432,23 @@ export const ExternalKnowledgeExplorer: React.FC<ExternalKnowledgeExplorerProps>
                 <strong className="font-mono-num text-slate-900 dark:text-slate-100">{totalCandidates}</strong> · 来源{' '}
                 <strong className="font-mono-num text-slate-900 dark:text-slate-100">{totalSources}</strong>
               </span>
-              {latestPackage.package_sha256 && (
+              {(latestPackage.verified_sha256 || latestPackage.package_sha256) && (
                 <>
                   <span>·</span>
-                  <span className="font-mono-num text-slate-400" title={latestPackage.package_sha256}>
-                    sha256:{latestPackage.package_sha256.slice(0, 10)}
+                  <span
+                    className="font-mono-num text-emerald-700 dark:text-emerald-400"
+                    title={latestPackage.integrity_note ?? SHA256_INTEGRITY_DISCLAIMER}
+                  >
+                    SHA-256 已验:{(latestPackage.verified_sha256 ?? latestPackage.package_sha256 ?? '').slice(0, 10)}
+                    （仅完整性校验）
+                  </span>
+                </>
+              )}
+              {storageUsage && (
+                <>
+                  <span>·</span>
+                  <span className="font-mono-num text-slate-400">
+                    本机已用 {formatStorageBytes(storageUsage.usedBytes)}/{formatStorageBytes(storageUsage.hardLimitBytes)}
                   </span>
                 </>
               )}
@@ -402,36 +481,41 @@ export const ExternalKnowledgeExplorer: React.FC<ExternalKnowledgeExplorerProps>
           <div className="mx-auto w-12 h-12 rounded-2xl bg-[#EEF5F4] dark:bg-[#132629] text-[#0E746D] dark:text-[#5EEAD4] flex items-center justify-center">
             <Layers className="w-6 h-6" aria-hidden="true" />
           </div>
-          <div className="space-y-1.5 max-w-md mx-auto">
+          <div className="space-y-1.5 max-w-lg mx-auto">
             <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
               尚未导入外部知识库数据包
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-              可直接载入随附的 <span className="font-mono-num">knowledge-beta-0.1</span> 私有试学包（50 条事实、50 张卡片、27 个候选考点），或选择任意新版 JSON 知识包进行增量导入。
+              私有试学知识包已与公开代码仓库分离，请通过本地 JSON 文件导入（单包上限 {formatStorageBytes(MAX_EXTERNAL_IMPORT_BYTES)}）。导入前将重算规范化 JSON 的 SHA-256 校验文件完整性，并校验 fact/card revision 与独立命名空间。
+            </p>
+            <p className="text-[11px] text-slate-400 dark:text-slate-500">
+              {SHA256_INTEGRITY_DISCLAIMER}
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
             <button
               type="button"
-              onClick={handleLoadAttachedBetaPack}
-              disabled={importingSample}
-              className="min-h-[44px] px-5 py-2 rounded-xl bg-[#0E746D] text-white text-xs font-semibold hover:bg-[#0B5E58] inline-flex items-center gap-2"
-            >
-              {importingSample ? (
-                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-              ) : (
-                <Database className="w-4 h-4" aria-hidden="true" />
-              )}
-              <span>载入首版试学包 (beta-0.1)</span>
-            </button>
-            <button
-              type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="min-h-[44px] px-5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-2"
+              className="min-h-[44px] px-5 py-2 rounded-xl bg-[#0E746D] text-white text-xs font-semibold hover:bg-[#0B5E58] inline-flex items-center gap-2"
             >
               <Upload className="w-4 h-4" aria-hidden="true" />
               <span>从本地选择 JSON 知识包</span>
             </button>
+            {controlledPackUrl && (
+              <button
+                type="button"
+                onClick={handleLoadControlledPack}
+                disabled={importingSample}
+                className="min-h-[44px] px-5 py-2 rounded-xl border border-[#CBE0DD] dark:border-[#1E3B40] text-[#0E746D] dark:text-[#5EEAD4] text-xs font-semibold hover:bg-[#EEF5F4] dark:hover:bg-[#132629] inline-flex items-center gap-2"
+              >
+                {importingSample ? (
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Database className="w-4 h-4" aria-hidden="true" />
+                )}
+                <span>从受控分发地址同步</span>
+              </button>
+            )}
           </div>
         </section>
       ) : (
@@ -496,18 +580,26 @@ export const ExternalKnowledgeExplorer: React.FC<ExternalKnowledgeExplorerProps>
                 <div
                   role="group"
                   aria-label="按学习状态筛选外置考点"
-                  className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80"
+                  className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80"
                 >
                   {[
                     { id: 'all', label: '全部' },
                     { id: 'due', label: `待复习 (${dueExternalCount})` },
+                    ...(relearnExternalCards.length > 0 || statusFilter === 'relearn'
+                      ? [{ id: 'relearn', label: `待重学 (${relearnExternalCards.length})` }]
+                      : []),
                     { id: 'suspended', label: `已暂停 (${suspendedExternalCards.length})` },
+                    ...(revokedExternalCards.length > 0 || statusFilter === 'revoked'
+                      ? [{ id: 'revoked', label: `已撤回 (${revokedExternalCards.length})` }]
+                      : []),
                   ].map((tab) => (
                     <button
                       key={tab.id}
                       type="button"
                       onClick={() => {
-                        setStatusFilter(tab.id as 'all' | 'due' | 'suspended');
+                        setStatusFilter(
+                          tab.id as 'all' | 'due' | 'relearn' | 'suspended' | 'revoked'
+                        );
                         setMobileShowDetail(false);
                       }}
                       className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
@@ -623,11 +715,27 @@ export const ExternalKnowledgeExplorer: React.FC<ExternalKnowledgeExplorerProps>
                                 </span>
                               </>
                             )}
+                            {cand.relearnCount > 0 && (
+                              <>
+                                <span>·</span>
+                                <span className="text-amber-700 dark:text-amber-300 font-medium">
+                                  {cand.relearnCount} 待重学
+                                </span>
+                              </>
+                            )}
                             {cand.suspendedCount > 0 && (
                               <>
                                 <span>·</span>
                                 <span className="text-amber-700 dark:text-amber-400">
                                   {cand.suspendedCount} 已暂停
+                                </span>
+                              </>
+                            )}
+                            {cand.revokedCount > 0 && (
+                              <>
+                                <span>·</span>
+                                <span className="text-rose-700 dark:text-rose-400">
+                                  {cand.revokedCount} 已撤回
                                 </span>
                               </>
                             )}
@@ -731,28 +839,56 @@ export const ExternalKnowledgeExplorer: React.FC<ExternalKnowledgeExplorerProps>
                       const linkedCard = activeCandidate.cards.find(
                         (c) => c.externalMeta?.factId === fact.id
                       );
+                      const linkedUpstreamId = linkedCard
+                        ? getExternalUpstreamCardId(linkedCard)
+                        : '';
+                      const cardRevoked = linkedCard ? isCardRevoked(linkedCard) : false;
+                      const cardNeedsRelearn = Boolean(
+                        linkedCard && !cardRevoked && linkedCard.externalMeta?.needsRelearn
+                      );
                       const cardFbCount = linkedCard
-                        ? externalKnowledge.feedbacks.filter((f) => f.card_id === linkedCard.id)
-                            .length
+                        ? externalKnowledge.feedbacks.filter(
+                            (f) => f.card_id === linkedCard.id || f.card_id === linkedUpstreamId
+                          ).length
                         : 0;
+                      const subjectList = linkedCard?.externalMeta?.examSubjects ?? (linkedCard ? [linkedCard.subject] : []);
+                      const isInferredSubject =
+                        linkedCard?.externalMeta?.subjectClassificationSource === 'inferred';
+                      const showDiff = linkedCard ? Boolean(expandedDiffs[linkedCard.id]) : false;
 
                       return (
                         <div
                           key={fact.id}
                           className={`rounded-2xl border p-4 space-y-3 ${
-                            linkedCard?.suspended
+                            cardRevoked
+                              ? 'border-rose-300 dark:border-rose-900 bg-rose-50/40 dark:bg-rose-950/20 opacity-85'
+                              : linkedCard?.suspended
                               ? 'border-amber-300 dark:border-amber-800/80 bg-amber-50/40 dark:bg-amber-950/20'
+                              : cardNeedsRelearn
+                              ? 'border-[#0E746D]/60 dark:border-[#2DD4BF]/50 bg-[#F3FAF9] dark:bg-[#0E1E21]'
                               : 'border-slate-200/80 dark:border-slate-800 bg-[#FAFDFC] dark:bg-[#0E171B]'
                           }`}
                         >
                           {/* Fact header */}
                           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400 font-mono-num">
                             <span>
-                              {fact.id} · rev.{fact.revision}
+                              {fact.id} · fact rev.{fact.revision}
+                              {linkedCard?.externalMeta
+                                ? ` · card rev.${linkedCard.externalMeta.revision}`
+                                : ''}
                             </span>
-                            <span title={fact.origin_record_sha256}>
-                              origin:{fact.origin_record_sha256.slice(0, 10)}
-                            </span>
+                            <div className="flex flex-wrap items-center gap-2 font-sans">
+                              {subjectList.length > 0 && (
+                                <span className="text-[11px] text-slate-600 dark:text-slate-300">
+                                  {isInferredSubject
+                                    ? `推断分类 · ${subjectList.join(' / ')}`
+                                    : `考试科目 · ${subjectList.join(' / ')}`}
+                                </span>
+                              )}
+                              <span className="font-mono-num" title={fact.origin_record_sha256}>
+                                origin:{fact.origin_record_sha256.slice(0, 10)}
+                              </span>
+                            </div>
                           </div>
 
                           {/* Linked Q&A Card */}
@@ -762,11 +898,24 @@ export const ExternalKnowledgeExplorer: React.FC<ExternalKnowledgeExplorerProps>
                                 <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 leading-relaxed">
                                   问：{linkedCard.front}
                                 </p>
-                                {linkedCard.suspended && (
-                                  <span className="text-[11px] font-semibold text-amber-800 dark:text-amber-300 bg-amber-100 dark:bg-amber-950/70 px-2 py-0.5 rounded-md shrink-0">
-                                    已暂停
-                                  </span>
-                                )}
+                                <div className="flex items-center gap-1 shrink-0">
+                                  {cardRevoked ? (
+                                    <span className="text-[11px] font-semibold text-rose-800 dark:text-rose-200 bg-rose-100 dark:bg-rose-950/70 px-2 py-0.5 rounded-md">
+                                      {formatLifecycleStatusLabel(
+                                        linkedCard.externalMeta?.lifecycleStatus
+                                      )}
+                                    </span>
+                                  ) : linkedCard.suspended ? (
+                                    <span className="text-[11px] font-semibold text-amber-800 dark:text-amber-300 bg-amber-100 dark:bg-amber-950/70 px-2 py-0.5 rounded-md">
+                                      已暂停
+                                    </span>
+                                  ) : null}
+                                  {cardNeedsRelearn && (
+                                    <span className="text-[11px] font-semibold text-[#0E746D] dark:text-[#5EEAD4] bg-[#DFF0EE] dark:bg-[#173332] px-2 py-0.5 rounded-md">
+                                      答案修订 · 待重学
+                                    </span>
+                                  )}
+                                </div>
                               </div>
                               <p className="text-sm text-slate-700 dark:text-slate-200 leading-relaxed">
                                 答：{linkedCard.back}
@@ -777,7 +926,48 @@ export const ExternalKnowledgeExplorer: React.FC<ExternalKnowledgeExplorerProps>
                                 </p>
                               )}
 
-                              {linkedCard.suspended && linkedCard.suspendedReason && (
+                              {cardNeedsRelearn && (
+                                <div className="rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/60 px-3 py-2 text-xs text-amber-900 dark:text-amber-200 space-y-1.5">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="font-medium">
+                                      答案发生实质性变更，已重新排入待复习队列（保留原学习历史，不直接视为已掌握）
+                                    </span>
+                                    {linkedCard.externalMeta?.previousBack && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setExpandedDiffs((prev) => ({
+                                            ...prev,
+                                            [linkedCard.id]: !prev[linkedCard.id],
+                                          }))
+                                        }
+                                        className="text-[#0E746D] dark:text-[#5EEAD4] font-semibold hover:underline shrink-0"
+                                      >
+                                        {showDiff ? '收起原答案' : '对比修订前答案'}
+                                      </button>
+                                    )}
+                                  </div>
+                                  {showDiff && linkedCard.externalMeta?.previousBack && (
+                                    <p className="text-xs text-slate-600 dark:text-slate-300 bg-white/80 dark:bg-[#131C21] rounded-lg px-2.5 py-1.5 line-through decoration-rose-400/70">
+                                      修订前：{linkedCard.externalMeta.previousBack}
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+
+                              {cardRevoked && (
+                                <p className="text-xs text-rose-700 dark:text-rose-300">
+                                  此卡已被上游撤回，不会进入新的复习队列
+                                  {linkedCard.externalMeta?.revokedReason
+                                    ? `（${linkedCard.externalMeta.revokedReason}）`
+                                    : ''}
+                                  {linkedCard.externalMeta?.supersededBy
+                                    ? ` · 替代项：${linkedCard.externalMeta.supersededBy}`
+                                    : ''}
+                                </p>
+                              )}
+
+                              {!cardRevoked && linkedCard.suspended && linkedCard.suspendedReason && (
                                 <p className="text-xs text-amber-800 dark:text-amber-300">
                                   暂停原因：{linkedCard.suspendedReason}
                                 </p>
@@ -790,29 +980,31 @@ export const ExternalKnowledgeExplorer: React.FC<ExternalKnowledgeExplorerProps>
                                   {cardFbCount > 0 ? ` · 已有 ${cardFbCount} 条反馈` : ''}
                                 </span>
                                 <div className="flex flex-wrap items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      onSetCardSuspended(
-                                        linkedCard.id,
-                                        !linkedCard.suspended,
-                                        linkedCard.suspended ? undefined : '用户手动暂停试学卡片'
-                                      )
-                                    }
-                                    className="min-h-[34px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 inline-flex items-center gap-1"
-                                  >
-                                    {linkedCard.suspended ? (
-                                      <>
-                                        <PlayCircle className="w-3.5 h-3.5 text-[#0E746D] dark:text-[#5EEAD4]" aria-hidden="true" />
-                                        <span>恢复学习</span>
-                                      </>
-                                    ) : (
-                                      <>
-                                        <PauseCircle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
-                                        <span>暂停此卡</span>
-                                      </>
-                                    )}
-                                  </button>
+                                  {!cardRevoked && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onSetCardSuspended(
+                                          linkedCard.id,
+                                          !linkedCard.suspended,
+                                          linkedCard.suspended ? undefined : '用户手动暂停试学卡片'
+                                        )
+                                      }
+                                      className="min-h-[34px] px-2.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 inline-flex items-center gap-1"
+                                    >
+                                      {linkedCard.suspended ? (
+                                        <>
+                                          <PlayCircle className="w-3.5 h-3.5 text-[#0E746D] dark:text-[#5EEAD4]" aria-hidden="true" />
+                                          <span>恢复学习</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <PauseCircle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                                          <span>暂停此卡</span>
+                                        </>
+                                      )}
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={() => setFeedbackCard(linkedCard)}
@@ -930,7 +1122,9 @@ export const ExternalKnowledgeExplorer: React.FC<ExternalKnowledgeExplorerProps>
           }
           feedbackContract={latestPackage?.feedback_contract}
           cardFeedbacks={externalKnowledge.feedbacks.filter(
-            (f) => f.card_id === feedbackCard.id
+            (f) =>
+              f.card_id === feedbackCard.id ||
+              f.card_id === getExternalUpstreamCardId(feedbackCard)
           )}
           totalFeedbackCount={externalKnowledge.feedbacks.length}
           onSubmitFeedback={onSubmitFeedback}

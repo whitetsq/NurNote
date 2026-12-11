@@ -25,8 +25,10 @@ import {
   buildFeedbackExportPayload,
   createEmptyExternalKnowledgeStore,
   createKnowledgeFeedbackRecord,
+  isCardRevoked,
   mergeExternalKnowledgePackage,
   parseExternalKnowledgePackage,
+  type ExternalImportErrorCode,
   type ExternalPackageMergeSummary,
 } from '../utils/externalKnowledge';
 import { createStudyFlashcard, reviewFlashcard } from '../utils/fsrsEngine';
@@ -37,16 +39,18 @@ import {
 } from '../utils/knowledgeSearch';
 import {
   advanceMicroSession,
-  CORRUPT_BACKUP_KEY,
   CURRENT_SEED_VERSION,
   loadPersistedStateSafely,
   migrateStudyState,
-  STORAGE_KEY,
   type PersistedState,
 } from '../utils/studyMigration';
+import {
+  createBrowserLocalStorageAdapter,
+  type StorageUsageSnapshot,
+} from '../utils/studyStorage';
 import { getTodayDateKey, updateStreakOnActivity } from '../utils/studyStats';
 
-export type { PersistedState, ExternalPackageMergeSummary };
+export type { PersistedState, ExternalPackageMergeSummary, StorageUsageSnapshot };
 
 export type BackupImportResult =
   | { ok: true; cardCount: number; mistakeCount: number }
@@ -54,7 +58,7 @@ export type BackupImportResult =
 
 export type ExternalPackageImportResult =
   | { ok: true; summary: ExternalPackageMergeSummary }
-  | { ok: false; error: string };
+  | { ok: false; code?: ExternalImportErrorCode; error: string };
 
 export type FeedbackSubmitResult =
   | { ok: true; feedbackId: string; cardPaused: boolean }
@@ -117,26 +121,29 @@ function loadInitialBundle(): { state: PersistedState; corruptBackupRaw: string 
 }
 
 export function useStudyStore() {
+  const [storageAdapter] = useState(createBrowserLocalStorageAdapter);
   const [initialBundle] = useState(loadInitialBundle);
   const [state, setState] = useState<PersistedState>(initialBundle.state);
   const [corruptBackupRaw, setCorruptBackupRaw] = useState<string | null>(
     initialBundle.corruptBackupRaw
   );
   const [storageError, setStorageError] = useState<string | null>(null);
+  const [storageUsage, setStorageUsage] = useState<StorageUsageSnapshot>(() =>
+    storageAdapter.measureUsage()
+  );
 
   // Guard: NEVER overwrite localStorage automatically while a corrupt backup awaits user export or reset
   useEffect(() => {
     if (corruptBackupRaw !== null) return;
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    const serialized = JSON.stringify(state);
+    const writeRes = storageAdapter.saveRaw(serialized);
+    setStorageUsage(writeRes.usage);
+    if (writeRes.ok) {
       setStorageError(null);
-    } catch (err) {
-      const detail = err instanceof Error ? err.message : '存储空间不足或浏览器限制';
-      setStorageError(
-        `本地保存失败（${detail.slice(0, 60)}）。请立即在「设置」中导出 JSON 备份，避免学习记录丢失。`
-      );
+    } else {
+      setStorageError(writeRes.error);
     }
-  }, [state, corruptBackupRaw]);
+  }, [state, corruptBackupRaw, storageAdapter]);
 
   // Sync dark mode class on <html>
   useEffect(() => {
@@ -153,14 +160,14 @@ export function useStudyStore() {
   }, []);
 
   const confirmResetCorruptStorage = useCallback(() => {
-    try {
-      window.localStorage.removeItem(CORRUPT_BACKUP_KEY);
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch {
-      // Ignore secondary storage errors
+    storageAdapter.clearCorruptBackup();
+    const writeRes = storageAdapter.saveRaw(JSON.stringify(state));
+    setStorageUsage(writeRes.usage);
+    if (!writeRes.ok) {
+      setStorageError(writeRes.error);
     }
     setCorruptBackupRaw(null);
-  }, [state]);
+  }, [state, storageAdapter]);
 
   const setShiftMode = useCallback((shiftMode: ShiftMode) => {
     setState((prev) => ({
@@ -364,9 +371,21 @@ export function useStudyStore() {
     const now = new Date();
     const todayKey = getTodayDateKey(now);
     setState((prev) => {
-      const updatedCards = prev.cards.map((c) =>
-        c.id === cardId ? reviewFlashcard(c, rating, now) : c
-      );
+      const updatedCards = prev.cards.map((c) => {
+        if (c.id !== cardId) return c;
+        const reviewed = reviewFlashcard(c, rating, now);
+        // Clear `needsRelearn` once the user re-reviews the revised card with Hard/Good/Easy
+        if (reviewed.externalMeta?.needsRelearn && rating !== 'Again') {
+          return {
+            ...reviewed,
+            externalMeta: {
+              ...reviewed.externalMeta,
+              needsRelearn: false,
+            },
+          };
+        }
+        return reviewed;
+      });
       const streakUpdate = updateStreakOnActivity(
         prev.profile.streakDays,
         prev.profile.lastActiveDate,
@@ -439,16 +458,17 @@ export function useStudyStore() {
     (cardId: string, suspended: boolean, reason?: string) => {
       const nowIso = new Date().toISOString();
       setState((prev) => {
-        const nextCards = prev.cards.map((c) =>
-          c.id === cardId
-            ? {
-                ...c,
-                suspended,
-                suspendedReason: suspended ? reason?.trim() || '用户暂停此卡' : undefined,
-                suspendedAt: suspended ? nowIso : undefined,
-              }
-            : c
-        );
+        const nextCards = prev.cards.map((c) => {
+          if (c.id !== cardId) return c;
+          // Revoked cards cannot be resumed back into active study
+          if (!suspended && isCardRevoked(c)) return c;
+          return {
+            ...c,
+            suspended,
+            suspendedReason: suspended ? reason?.trim() || '用户暂停此卡' : undefined,
+            suspendedAt: suspended ? nowIso : undefined,
+          };
+        });
 
         let nextSession = prev.activeSession ?? null;
         if (suspended && nextSession && nextSession.cardIds.includes(cardId)) {
@@ -480,34 +500,50 @@ export function useStudyStore() {
     (rawText: string): ExternalPackageImportResult => {
       const parsed = parseExternalKnowledgePackage(rawText);
       if (!parsed.ok) {
-        return { ok: false, error: parsed.error };
+        return { ok: false, code: parsed.code, error: parsed.error };
       }
 
       const now = new Date();
-      const previewMerge = mergeExternalKnowledgePackage(
+      const merged = mergeExternalKnowledgePackage(
         state.cards,
         state.externalKnowledge,
         parsed.data,
-        now
+        now,
+        {
+          verifiedSha256: parsed.computedSha256,
+          integrityNote: parsed.integrityNote,
+          activeSession: state.activeSession,
+        }
       );
 
-      setState((prev) => {
-        const merged = mergeExternalKnowledgePackage(
-          prev.cards,
-          prev.externalKnowledge,
-          parsed.data,
-          now
-        );
-        return {
-          ...prev,
-          cards: merged.nextCards,
-          externalKnowledge: merged.nextExternalKnowledge,
-        };
-      });
+      if (!merged.ok) {
+        return { ok: false, code: merged.code, error: merged.error };
+      }
 
-      return { ok: true, summary: previewMerge.summary };
+      const nextState: PersistedState = {
+        ...state,
+        cards: merged.nextCards,
+        activeSession: merged.nextActiveSession,
+        externalKnowledge: merged.nextExternalKnowledge,
+      };
+
+      // Atomic pre-flight persistence check: refuse commit if storage quota would be exceeded
+      if (corruptBackupRaw === null) {
+        const writeRes = storageAdapter.saveRaw(JSON.stringify(nextState));
+        if (!writeRes.ok) {
+          return {
+            ok: false,
+            code: writeRes.code,
+            error: writeRes.error,
+          };
+        }
+        setStorageUsage(writeRes.usage);
+      }
+
+      setState(nextState);
+      return { ok: true, summary: merged.summary };
     },
-    [state.cards, state.externalKnowledge]
+    [state, corruptBackupRaw, storageAdapter]
   );
 
   const submitKnowledgeFeedback = useCallback(
@@ -598,8 +634,13 @@ export function useStudyStore() {
   const exportFeedbackJson = useCallback(
     (cardIdFilter?: string): string => {
       const ext = state.externalKnowledge ?? createEmptyExternalKnowledgeStore();
-      const items = cardIdFilter
-        ? ext.feedbacks.filter((f) => f.card_id === cardIdFilter)
+      const normalizedFilter = cardIdFilter
+        ? cardIdFilter.replace(/^ext::/, '')
+        : undefined;
+      const items = normalizedFilter
+        ? ext.feedbacks.filter(
+            (f) => f.card_id === cardIdFilter || f.card_id === normalizedFilter
+          )
         : ext.feedbacks;
       const payload = buildFeedbackExportPayload(items, ext);
       return JSON.stringify(payload, null, 2);
@@ -864,6 +905,16 @@ export function useStudyStore() {
       defaults
     );
 
+    const writeRes = storageAdapter.saveRaw(JSON.stringify(migrated));
+    if (!writeRes.ok) {
+      return {
+        ok: false,
+        error: writeRes.error,
+      };
+    }
+
+    storageAdapter.clearCorruptBackup();
+    setStorageUsage(writeRes.usage);
     setCorruptBackupRaw(null);
     setState(migrated);
 
@@ -872,12 +923,13 @@ export function useStudyStore() {
       cardCount: migrated.cards.length,
       mistakeCount: migrated.mistakes.length,
     };
-  }, []);
+  }, [storageAdapter]);
 
   return {
     ...state,
     externalKnowledge: state.externalKnowledge ?? createEmptyExternalKnowledgeStore(),
     storageError,
+    storageUsage,
     corruptBackupRaw,
     dismissStorageError,
     confirmResetCorruptStorage,

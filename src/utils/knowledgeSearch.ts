@@ -9,7 +9,7 @@ import type {
   NursingSubject,
   StudyFlashcard,
 } from '../types/study';
-import { getDueCards } from './fsrsEngine';
+import { getDueCards, isFlashcardRevoked } from './fsrsEngine';
 
 export interface KnowledgeSearchMatch {
   entry: KnowledgeEntry;
@@ -236,7 +236,7 @@ export function filterFlashcardsByQuery(
           .join(' ')}`
       : '';
     const extText = c.externalMeta
-      ? `${c.externalMeta.candidateId} ${c.externalMeta.candidatePath.join(' ')} ${c.externalMeta.factId} ${c.externalMeta.requirement}`
+      ? `${c.externalMeta.externalCardId ?? ''} ${c.externalMeta.candidateId} ${c.externalMeta.candidatePath.join(' ')} ${c.externalMeta.factId} ${c.externalMeta.requirement} ${(c.externalMeta.examSubjects ?? []).join(' ')}`
       : '';
     const corpus = `${c.front} ${c.back} ${c.clozeText ?? ''} ${compText} ${c.mnemonic} ${c.chapter} ${c.subject} ${extText}`.toLowerCase();
     return tokens.every((tok) => corpus.includes(tok));
@@ -341,7 +341,7 @@ export function buildTimedReviewQueue(
   durationMin: MicroSessionMinutes,
   now: Date = new Date()
 ): StudyFlashcard[] {
-  const activeCards = cards.filter((c) => !c.suspended);
+  const activeCards = cards.filter((c) => !c.suspended && !isFlashcardRevoked(c));
   const preset =
     MICRO_SESSION_PRESETS.find((p) => p.minutes === durationMin) ?? MICRO_SESSION_PRESETS[1];
   const limit = Math.min(preset.cardLimit, activeCards.length);

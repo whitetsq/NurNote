@@ -53,6 +53,18 @@ export interface ExternalEvidenceRef {
   body_sha256: string;
 }
 
+export type ExternalLifecycleStatus = 'active' | 'paused' | 'revoked' | 'superseded';
+
+export type ExternalSubjectClassificationSource = 'explicit' | 'inferred';
+
+export interface ExternalRevocationEntry {
+  id: string;
+  target?: 'fact' | 'card';
+  reason?: string;
+  superseded_by?: string;
+  revoked_at?: string;
+}
+
 export interface ExternalKnowledgeFact {
   id: string;
   revision: number;
@@ -66,7 +78,14 @@ export interface ExternalKnowledgeFact {
   exam_alignment: string;
   distribution: string;
   production_release_status: string;
+  exam_subjects?: NursingSubject[];
+  exam_subject?: NursingSubject;
+  status?: ExternalLifecycleStatus;
+  lifecycle_status?: ExternalLifecycleStatus;
+  revoked_reason?: string;
+  superseded_by?: string;
   package_id?: string;
+  package_series?: string;
   schema_version?: string;
 }
 
@@ -78,6 +97,12 @@ export interface ExternalKnowledgeCardInput {
   back: string;
   revision: number;
   feedback_enabled?: boolean;
+  exam_subjects?: NursingSubject[];
+  exam_subject?: NursingSubject;
+  status?: ExternalLifecycleStatus;
+  lifecycle_status?: ExternalLifecycleStatus;
+  revoked_reason?: string;
+  superseded_by?: string;
 }
 
 export interface ExternalFeedbackContract {
@@ -89,6 +114,7 @@ export interface ExternalFeedbackContract {
 export interface ExternalKnowledgePackageInput {
   schema_version: string;
   package_id: string;
+  package_series?: string;
   date: string;
   language: string;
   target_exam?: string;
@@ -96,7 +122,7 @@ export interface ExternalKnowledgePackageInput {
   notice: string;
   production_release_status: string;
   source_queue_sha256?: string;
-  package_sha256?: string;
+  package_sha256: string;
   counts?: {
     facts?: number;
     cards?: number;
@@ -106,11 +132,15 @@ export interface ExternalKnowledgePackageInput {
   sources: Record<string, ExternalKnowledgeSource>;
   facts: ExternalKnowledgeFact[];
   cards: ExternalKnowledgeCardInput[];
+  revoked_fact_ids?: string[];
+  revoked_card_ids?: string[];
+  revocations?: ExternalRevocationEntry[];
   feedback_contract?: ExternalFeedbackContract;
 }
 
 export interface ImportedExternalPackageMeta {
   package_id: string;
+  package_series?: string;
   schema_version: string;
   date: string;
   language: string;
@@ -120,6 +150,8 @@ export interface ImportedExternalPackageMeta {
   production_release_status: string;
   source_queue_sha256?: string;
   package_sha256?: string;
+  verified_sha256?: string;
+  integrity_note?: string;
   counts: {
     facts: number;
     cards: number;
@@ -132,7 +164,10 @@ export interface ImportedExternalPackageMeta {
 }
 
 export interface ExternalCardMeta {
+  /** Raw upstream card ID (unprefixed), used in feedback export & cross-package matching */
+  externalCardId?: string;
   packageId: string;
+  packageSeries?: string;
   schemaVersion: string;
   factId: string;
   cardType: string;
@@ -147,6 +182,20 @@ export interface ExternalCardMeta {
   distribution: string;
   productionReleaseStatus: string;
   feedbackEnabled: boolean;
+  /** All exam subjects associated with this card (supports multi-subject membership) */
+  examSubjects?: NursingSubject[];
+  /** Explicit from package vs keyword-inferred fallback for legacy beta-0.1 data */
+  subjectClassificationSource?: ExternalSubjectClassificationSource;
+  /** Upstream lifecycle status */
+  lifecycleStatus?: ExternalLifecycleStatus;
+  revokedReason?: string;
+  revokedAt?: string;
+  supersededBy?: string;
+  /** True when a revision materially changed the answer and user should relearn */
+  needsRelearn?: boolean;
+  previousBack?: string;
+  revisionUpdatedAt?: string;
+  revisionChangeNote?: string;
 }
 
 export interface KnowledgeFeedbackRecord {

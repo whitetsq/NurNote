@@ -1,27 +1,59 @@
 import { detectPatientPrivacyRisk } from '../schemas/aiSchemas';
 import { ExternalKnowledgePackageInputSchema } from '../schemas/externalKnowledgeSchema';
-import type {
-  ExternalCardMeta,
-  ExternalFeedbackContract,
-  ExternalKnowledgeFact,
-  ExternalKnowledgePackageInput,
-  ExternalKnowledgeSource,
-  ExternalKnowledgeStore,
-  ImportedExternalPackageMeta,
-  KnowledgeFeedbackRecord,
-  NursingSubject,
-  StudyFlashcard,
+import {
+  NURSING_SUBJECTS,
+  type ActiveReviewSession,
+  type ExternalCardMeta,
+  type ExternalFeedbackContract,
+  type ExternalKnowledgeCardInput,
+  type ExternalKnowledgeFact,
+  type ExternalKnowledgePackageInput,
+  type ExternalKnowledgeSource,
+  type ExternalKnowledgeStore,
+  type ExternalLifecycleStatus,
+  type ExternalSubjectClassificationSource,
+  type ImportedExternalPackageMeta,
+  type KnowledgeFeedbackRecord,
+  type NursingSubject,
+  type StudyFlashcard,
 } from '../types/study';
+import {
+  canonicalJsonStringify,
+  SHA256_INTEGRITY_DISCLAIMER,
+  verifyExternalPackageIntegrity,
+} from './canonicalSha256';
 import { createStudyFlashcard, isCardDue } from './fsrsEngine';
+import {
+  estimateUtf8Bytes,
+  formatStorageBytes,
+  MAX_EXTERNAL_IMPORT_BYTES,
+} from './studyStorage';
 
-export const DEFAULT_EXTERNAL_BETA_PACK_URL =
-  '/assets/aistudio/nurnote-knowledge-beta-0.1_07b973e6.json';
+export const EXTERNAL_CARD_ID_PREFIX = 'ext::';
 
 export const DEFAULT_FEEDBACK_CONTRACT: ExternalFeedbackContract = {
   fields: ['card_id', 'revision', 'origin_record_sha256', 'category', 'comment'],
   categories: ['疑似知识错误', '证据不足', '考纲不符', '表述不清', '重复', '体验问题'],
   privacy: '不要输入真实患者资料；学习反馈不视为医学审核通过。',
 };
+
+/**
+ * Optional controlled-distribution URL (private signed link or internal endpoint).
+ * Public builds intentionally leave this unset so private beta packs stay separated from public code.
+ */
+export function getControlledKnowledgePackUrl(): string | null {
+  try {
+    const metaEnv = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
+    const raw = metaEnv?.VITE_CONTROLLED_KNOWLEDGE_PACK_URL?.trim();
+    if (!raw) return null;
+    if (raw.startsWith('https://') || raw.startsWith('http://') || raw.startsWith('/')) {
+      return raw;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 export function createEmptyExternalKnowledgeStore(): ExternalKnowledgeStore {
   return {
@@ -32,45 +64,170 @@ export function createEmptyExternalKnowledgeStore(): ExternalKnowledgeStore {
   };
 }
 
+export function makeNamespacedExternalCardId(rawCardId: string): string {
+  const trimmed = rawCardId.trim();
+  return trimmed.startsWith(EXTERNAL_CARD_ID_PREFIX)
+    ? trimmed
+    : `${EXTERNAL_CARD_ID_PREFIX}${trimmed}`;
+}
+
+export function stripExternalCardIdPrefix(cardId: string): string {
+  return cardId.startsWith(EXTERNAL_CARD_ID_PREFIX)
+    ? cardId.slice(EXTERNAL_CARD_ID_PREFIX.length)
+    : cardId;
+}
+
+export function getExternalUpstreamCardId(card: StudyFlashcard): string {
+  return card.externalMeta?.externalCardId ?? stripExternalCardIdPrefix(card.id);
+}
+
+export function derivePackageSeries(packageId: string, explicitSeries?: string): string {
+  if (explicitSeries && explicitSeries.trim()) {
+    return explicitSeries.trim();
+  }
+  const trimmed = packageId.trim();
+  if (!trimmed) return '';
+  // Strip trailing date + version segments like `-20261210-v01` or `-v0.2`
+  const stripped = trimmed
+    .replace(/-\d{8}-v\d+(?:\.\d+)*$/i, '')
+    .replace(/-v\d+(?:\.\d+)*$/i, '')
+    .replace(/-\d{8}$/, '');
+  return stripped || trimmed;
+}
+
+export function isCardRevoked(card: StudyFlashcard): boolean {
+  const status = card.externalMeta?.lifecycleStatus;
+  return status === 'revoked' || status === 'superseded';
+}
+
+export function isCardUnavailableForStudy(card: StudyFlashcard): boolean {
+  return Boolean(card.suspended) || isCardRevoked(card);
+}
+
+export type ExternalImportErrorCode =
+  | 'PACKAGE_TOO_LARGE'
+  | 'INVALID_JSON'
+  | 'SCHEMA_INVALID'
+  | 'SHA256_MISSING'
+  | 'SHA256_FORMAT_INVALID'
+  | 'SHA256_MISMATCH'
+  | 'BUILTIN_OR_USER_ID_CONFLICT'
+  | 'CROSS_PACKAGE_ID_CONFLICT'
+  | 'VERSION_DOWNGRADE'
+  | 'SAME_REVISION_CONFLICT'
+  | 'STORAGE_QUOTA_EXCEEDED'
+  | 'STORAGE_WRITE_ERROR';
+
 export type ParseExternalPackageResult =
-  | { ok: true; data: ExternalKnowledgePackageInput }
-  | { ok: false; error: string };
+  | {
+      ok: true;
+      data: ExternalKnowledgePackageInput;
+      computedSha256: string;
+      integrityNote: string;
+      rawByteLength: number;
+    }
+  | { ok: false; code: ExternalImportErrorCode; error: string };
 
 export function parseExternalKnowledgePackage(rawJsonText: string): ParseExternalPackageResult {
+  const rawByteLength = estimateUtf8Bytes(rawJsonText);
+  if (rawByteLength > MAX_EXTERNAL_IMPORT_BYTES) {
+    return {
+      ok: false,
+      code: 'PACKAGE_TOO_LARGE',
+      error: `知识包文件体积过大（${formatStorageBytes(
+        rawByteLength
+      )}），超过单次导入上限 ${formatStorageBytes(MAX_EXTERNAL_IMPORT_BYTES)}，已拒绝导入。`,
+    };
+  }
+
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawJsonText);
   } catch {
     return {
       ok: false,
+      code: 'INVALID_JSON',
       error: '文件不是有效的 JSON 格式，请检查是否选择了正确的外部知识库数据包。',
     };
   }
 
-  const validated = ExternalKnowledgePackageInputSchema.safeParse(parsed);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return {
+      ok: false,
+      code: 'SCHEMA_INVALID',
+      error: '外部知识库数据包根节点必须是 JSON 对象，已拒绝导入。',
+    };
+  }
+
+  const rawRecord = parsed as Record<string, unknown>;
+
+  // 1. Structural & referential Zod validation
+  const validated = ExternalKnowledgePackageInputSchema.safeParse(rawRecord);
   if (!validated.success) {
     const firstIssue = validated.error.issues[0];
     const pathLabel = firstIssue?.path?.length ? `（${firstIssue.path.join('.')}）` : '';
     return {
       ok: false,
+      code: 'SCHEMA_INVALID',
       error: firstIssue
         ? `外部知识库结构校验未通过${pathLabel}：${firstIssue.message}`
         : '外部知识库数据包结构校验未通过，未导入。',
     };
   }
 
-  return { ok: true, data: validated.data };
+  // 2. Canonical JSON SHA-256 integrity verification over exact raw JSON payload (before any write)
+  const integrity = verifyExternalPackageIntegrity(rawRecord);
+  if (!integrity.ok) {
+    return {
+      ok: false,
+      code: integrity.code,
+      error: integrity.error,
+    };
+  }
+
+  return {
+    ok: true,
+    data: validated.data,
+    computedSha256: integrity.computedSha256,
+    integrityNote: integrity.note,
+    rawByteLength,
+  };
+}
+
+const VALID_SUBJECT_SET = new Set<string>(NURSING_SUBJECTS);
+
+function normalizeExplicitSubjects(
+  arr?: NursingSubject[],
+  single?: NursingSubject
+): NursingSubject[] {
+  const out: NursingSubject[] = [];
+  if (Array.isArray(arr)) {
+    for (const s of arr) {
+      if (VALID_SUBJECT_SET.has(s) && !out.includes(s)) {
+        out.push(s);
+      }
+    }
+  }
+  if (single && VALID_SUBJECT_SET.has(single) && !out.includes(single)) {
+    out.push(single);
+  }
+  return out;
 }
 
 /**
- * Deterministically maps an external knowledge fact's candidate_path to NurNote's
- * 4-subject exam framework so existing FSRS mastery statistics and subject filters work seamlessly.
+ * Heuristic fallback mapping for legacy beta-0.1 records that do not include explicit `exam_subjects`.
+ * Callers must mark the resulting subject classification as `inferred`.
  */
-export function mapExternalFactToSubject(fact: ExternalKnowledgeFact): NursingSubject {
+export function inferExternalFactSubject(fact: ExternalKnowledgeFact): NursingSubject {
   const aspect = fact.candidate_path[fact.candidate_path.length - 1] ?? '';
   const joined = fact.candidate_path.join(' ');
 
-  if (/(?:护理措施|护理评估|手卫生|手的消毒|操作|隔离|术前护理|术后护理|健康教育|卧位|饮食护理)/.test(aspect) || /(?:手卫生|手的消毒|基础护理学)/.test(joined)) {
+  if (
+    /(?:护理措施|护理评估|手卫生|手的消毒|操作|隔离|术前护理|术后护理|健康教育|卧位|饮食护理)/.test(
+      aspect
+    ) ||
+    /(?:手卫生|手的消毒|基础护理学)/.test(joined)
+  ) {
     return '专业实践能力';
   }
   if (/(?:辅助检查|治疗要点|治疗原则|用药|药物|实验室检查|诊断要点)/.test(aspect)) {
@@ -80,6 +237,54 @@ export function mapExternalFactToSubject(fact: ExternalKnowledgeFact): NursingSu
     return '基础知识';
   }
   return '专业知识';
+}
+
+export interface ResolvedExternalSubjects {
+  primarySubject: NursingSubject;
+  subjects: NursingSubject[];
+  subjectSource: ExternalSubjectClassificationSource;
+}
+
+/**
+ * Resolves exam subjects for an external card/fact:
+ * 1) Uses direct `exam_subjects` / `exam_subject` declared by the knowledge pack (`explicit`, supports multi-subject).
+ * 2) Falls back to deterministic keyword inference for legacy beta-0.1 packages (`inferred`).
+ */
+export function resolveExternalSubjects(
+  fact: ExternalKnowledgeFact,
+  card?: Pick<ExternalKnowledgeCardInput, 'exam_subjects' | 'exam_subject'>
+): ResolvedExternalSubjects {
+  const fromCard = normalizeExplicitSubjects(card?.exam_subjects, card?.exam_subject);
+  if (fromCard.length > 0) {
+    return {
+      primarySubject: fromCard[0],
+      subjects: fromCard,
+      subjectSource: 'explicit',
+    };
+  }
+
+  const fromFact = normalizeExplicitSubjects(fact.exam_subjects, fact.exam_subject);
+  if (fromFact.length > 0) {
+    return {
+      primarySubject: fromFact[0],
+      subjects: fromFact,
+      subjectSource: 'explicit',
+    };
+  }
+
+  const inferred = inferExternalFactSubject(fact);
+  return {
+    primarySubject: inferred,
+    subjects: [inferred],
+    subjectSource: 'inferred',
+  };
+}
+
+/**
+ * Backward-compatible alias returning primary subject.
+ */
+export function mapExternalFactToSubject(fact: ExternalKnowledgeFact): NursingSubject {
+  return resolveExternalSubjects(fact).primarySubject;
 }
 
 export function getExternalSection(path: string[]): string {
@@ -140,11 +345,20 @@ export function formatReleaseStatusLabel(status: string): string {
   return status;
 }
 
+export function formatLifecycleStatusLabel(status?: ExternalLifecycleStatus): string {
+  if (status === 'revoked') return '已撤回';
+  if (status === 'superseded') return '已替代撤回';
+  if (status === 'paused') return '上游已暂停';
+  return '有效';
+}
+
 export function isProductionReleaseBlocked(status?: string): boolean {
   return !status || status === 'blocked';
 }
 
-function computePackageCounts(pkg: ExternalKnowledgePackageInput): ImportedExternalPackageMeta['counts'] {
+function computePackageCounts(
+  pkg: ExternalKnowledgePackageInput
+): ImportedExternalPackageMeta['counts'] {
   const distinctCandidates = new Set<string>();
   const bySection: Record<string, number> = {};
   for (const fact of pkg.facts) {
@@ -160,145 +374,606 @@ function computePackageCounts(pkg: ExternalKnowledgePackageInput): ImportedExter
   };
 }
 
-function hasCardContentChanged(
-  existing: StudyFlashcard,
-  nextFront: string,
-  nextBack: string,
-  nextSubject: NursingSubject,
-  nextChapter: string,
-  nextLinkNote: string,
-  nextMeta: ExternalCardMeta
-): boolean {
-  const prevMeta = existing.externalMeta;
-  if (!prevMeta) return true;
-  return (
-    existing.front !== nextFront ||
-    existing.back !== nextBack ||
-    existing.subject !== nextSubject ||
-    existing.chapter !== nextChapter ||
-    existing.linkNote !== nextLinkNote ||
-    prevMeta.packageId !== nextMeta.packageId ||
-    prevMeta.schemaVersion !== nextMeta.schemaVersion ||
-    prevMeta.revision !== nextMeta.revision ||
-    prevMeta.factRevision !== nextMeta.factRevision ||
-    prevMeta.originRecordSha256 !== nextMeta.originRecordSha256 ||
-    prevMeta.candidateId !== nextMeta.candidateId ||
-    prevMeta.requirement !== nextMeta.requirement ||
-    prevMeta.reviewStatus !== nextMeta.reviewStatus ||
-    prevMeta.examAlignment !== nextMeta.examAlignment ||
-    prevMeta.productionReleaseStatus !== nextMeta.productionReleaseStatus ||
-    prevMeta.candidatePath.join('|') !== nextMeta.candidatePath.join('|')
-  );
+function normalizeLifecycle(
+  status?: ExternalLifecycleStatus,
+  lifecycleStatus?: ExternalLifecycleStatus
+): ExternalLifecycleStatus {
+  return lifecycleStatus ?? status ?? 'active';
 }
 
-function hasFactChanged(
-  existing: ExternalKnowledgeFact | undefined,
-  incoming: ExternalKnowledgeFact
+function normalizeTextForSubstanceCheck(text: string): string {
+  return text
+    .trim()
+    .replace(/\s+/g, ' ')
+    .replace(/[。．.！!？?；;，,]+$/g, '');
+}
+
+/**
+ * Detects whether an updated card/fact underwent a substantive answer change
+ * (beyond whitespace or trailing punctuation edits).
+ */
+export function isSubstantiveAnswerChange(
+  prevBack: string,
+  nextBack: string,
+  prevStatement?: string,
+  nextStatement?: string
 ): boolean {
-  if (!existing) return true;
-  return (
-    existing.revision !== incoming.revision ||
-    existing.origin_record_sha256 !== incoming.origin_record_sha256 ||
-    existing.statement !== incoming.statement ||
-    existing.candidate_id !== incoming.candidate_id ||
-    existing.requirement !== incoming.requirement ||
-    existing.review_status !== incoming.review_status ||
-    existing.exam_alignment !== incoming.exam_alignment ||
-    existing.production_release_status !== incoming.production_release_status ||
-    existing.candidate_path.join('|') !== incoming.candidate_path.join('|') ||
-    existing.evidence_refs.length !== incoming.evidence_refs.length
-  );
+  if (normalizeTextForSubstanceCheck(prevBack) !== normalizeTextForSubstanceCheck(nextBack)) {
+    return true;
+  }
+  if (
+    prevStatement !== undefined &&
+    nextStatement !== undefined &&
+    normalizeTextForSubstanceCheck(prevStatement) !== normalizeTextForSubstanceCheck(nextStatement)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function factSemanticFingerprint(fact: ExternalKnowledgeFact): string {
+  return canonicalJsonStringify({
+    id: fact.id,
+    revision: fact.revision,
+    candidate_id: fact.candidate_id,
+    candidate_path: fact.candidate_path,
+    requirement: fact.requirement,
+    statement: fact.statement,
+    evidence_refs: fact.evidence_refs,
+    origin_record_sha256: fact.origin_record_sha256,
+    review_status: fact.review_status,
+    exam_alignment: fact.exam_alignment,
+    distribution: fact.distribution,
+    production_release_status: fact.production_release_status,
+    exam_subjects: normalizeExplicitSubjects(fact.exam_subjects, fact.exam_subject),
+    lifecycle: normalizeLifecycle(fact.status, fact.lifecycle_status),
+    revoked_reason: fact.revoked_reason ?? '',
+    superseded_by: fact.superseded_by ?? '',
+  });
+}
+
+function existingCardSemanticFingerprint(card: StudyFlashcard): string {
+  const meta = card.externalMeta;
+  return canonicalJsonStringify({
+    id: getExternalUpstreamCardId(card),
+    fact_id: meta?.factId ?? '',
+    type: meta?.cardType ?? 'basic',
+    front: card.front,
+    back: card.back,
+    revision: meta?.revision ?? 1,
+    feedback_enabled: meta?.feedbackEnabled ?? true,
+    exam_subjects:
+      meta?.subjectClassificationSource === 'explicit' ? meta.examSubjects ?? [] : [],
+    lifecycle: meta?.lifecycleStatus ?? 'active',
+    revoked_reason: meta?.revokedReason ?? '',
+    superseded_by: meta?.supersededBy ?? '',
+  });
+}
+
+function incomingCardSemanticFingerprint(
+  card: ExternalKnowledgeCardInput,
+  resolvedLifecycle: ExternalLifecycleStatus,
+  resolvedRevokedReason: string,
+  resolvedSupersededBy: string,
+  factExplicitSubjects: NursingSubject[]
+): string {
+  const cardExplicit = normalizeExplicitSubjects(card.exam_subjects, card.exam_subject);
+  const explicitSubjects = cardExplicit.length > 0 ? cardExplicit : factExplicitSubjects;
+  return canonicalJsonStringify({
+    id: card.id,
+    fact_id: card.fact_id,
+    type: card.type,
+    front: card.front,
+    back: card.back,
+    revision: card.revision,
+    feedback_enabled: card.feedback_enabled !== false,
+    exam_subjects: explicitSubjects,
+    lifecycle: resolvedLifecycle,
+    revoked_reason: resolvedRevokedReason,
+    superseded_by: resolvedSupersededBy,
+  });
+}
+
+function parseNumericVersionTuple(text: string): number[] {
+  const match = text.match(/(\d+(?:\.\d+)*)(?!.*\d)/);
+  if (!match) return [];
+  return match[1].split('.').map((part) => Number.parseInt(part, 10));
+}
+
+function compareTuples(a: number[], b: number[]): number {
+  const maxLen = Math.max(a.length, b.length);
+  for (let i = 0; i < maxLen; i++) {
+    const va = a[i] ?? 0;
+    const vb = b[i] ?? 0;
+    if (va !== vb) return va > vb ? 1 : -1;
+  }
+  return 0;
+}
+
+/**
+ * Compares two packages in the same series:
+ * Returns -1 if `incoming` is strictly older than `latest` (downgrade),
+ * 0 if equal, 1 if strictly newer.
+ */
+function comparePackageVersionOrder(
+  incoming: Pick<ExternalKnowledgePackageInput, 'package_id' | 'schema_version' | 'date'>,
+  latest: Pick<ImportedExternalPackageMeta, 'package_id' | 'schema_version' | 'date'>
+): number {
+  if (incoming.package_id === latest.package_id) return 0;
+
+  // 1. Compare schema_version numeric suffix (e.g., knowledge-beta-0.2 vs knowledge-beta-0.1)
+  const inSchema = parseNumericVersionTuple(incoming.schema_version);
+  const curSchema = parseNumericVersionTuple(latest.schema_version);
+  if (inSchema.length > 0 && curSchema.length > 0) {
+    const cmpSchema = compareTuples(inSchema, curSchema);
+    if (cmpSchema !== 0) return cmpSchema;
+  }
+
+  // 2. Compare package_id trailing version segment (`-v02` vs `-v01`)
+  const inPkgVerMatch = incoming.package_id.match(/-v(\d+(?:\.\d+)*)$/i);
+  const curPkgVerMatch = latest.package_id.match(/-v(\d+(?:\.\d+)*)$/i);
+  if (inPkgVerMatch && curPkgVerMatch) {
+    const cmpPkgVer = compareTuples(
+      inPkgVerMatch[1].split('.').map((n) => Number.parseInt(n, 10)),
+      curPkgVerMatch[1].split('.').map((n) => Number.parseInt(n, 10))
+    );
+    if (cmpPkgVer !== 0) return cmpPkgVer;
+  }
+
+  // 3. Compare YYYY-MM-DD date string
+  if (incoming.date && latest.date && incoming.date !== latest.date) {
+    return incoming.date > latest.date ? 1 : -1;
+  }
+
+  return 0;
 }
 
 export interface ExternalPackageMergeSummary {
   packageId: string;
+  packageSeries: string;
   schemaVersion: string;
+  verifiedSha256?: string;
+  integrityNote: string;
   isUpdate: boolean;
+  idempotent: boolean;
   addedCards: number;
   updatedCards: number;
   unchangedCards: number;
+  relearnFlaggedCards: number;
+  revokedCards: number;
   addedFacts: number;
   updatedFacts: number;
+  unchangedFacts: number;
   totalSources: number;
   distinctCandidateIds: number;
 }
 
-export interface ExternalPackageMergeResult {
-  nextCards: StudyFlashcard[];
-  nextExternalKnowledge: ExternalKnowledgeStore;
-  summary: ExternalPackageMergeSummary;
+export type ExternalPackageMergeResult =
+  | {
+      ok: true;
+      nextCards: StudyFlashcard[];
+      nextExternalKnowledge: ExternalKnowledgeStore;
+      nextActiveSession: ActiveReviewSession | null;
+      summary: ExternalPackageMergeSummary;
+    }
+  | {
+      ok: false;
+      code: ExternalImportErrorCode;
+      error: string;
+    };
+
+function stripUnavailableFromSession(
+  session: ActiveReviewSession | null | undefined,
+  cards: StudyFlashcard[]
+): ActiveReviewSession | null {
+  if (!session) return null;
+  const availableIds = new Set(cards.filter((c) => !isCardUnavailableForStudy(c)).map((c) => c.id));
+  const nextCardIds = session.cardIds.filter((id) => availableIds.has(id));
+  const validSet = new Set(nextCardIds);
+  const nextCompleted = session.completedIds.filter((id) => validSet.has(id));
+  const nextRequeued = (session.requeuedIds ?? []).filter((id) => validSet.has(id));
+  if (nextCardIds.length === 0 || nextCompleted.length >= nextCardIds.length) {
+    return null;
+  }
+  return {
+    ...session,
+    cardIds: nextCardIds,
+    completedIds: nextCompleted,
+    requeuedIds: nextRequeued,
+  };
 }
 
 /**
- * Incrementally imports or updates an external JSON knowledge package.
- * - Preserves stable card IDs, fact IDs, package version metadata, and source provenance.
- * - Strictly preserves user FSRS scheduling state, stars, and suspended/pause status on updates.
- * - Never modifies or deletes unrelated built-in or user-created cards/entries.
+ * Atomically validates and incrementally merges an external JSON knowledge package.
+ *
+ * Guarantees:
+ * - Zero partial writes: ALL version, conflict, namespace, and cross-package checks run BEFORE mutating any output.
+ * - Strict fact & card revision monotonicity (downgrades rejected; same-revision different-content rejected; same-revision identical-content idempotent).
+ * - Dedicated `ext::` card ID namespace + collision guard preventing any overwrite of built-in or user-created cards.
+ * - Cross-package series isolation preventing unrelated packages from hijacking existing external IDs.
+ * - Supports upstream revocations/supersedings/pauses and flags substantive answer revisions for relearning while preserving FSRS history, stars, pauses, and feedback.
  */
 export function mergeExternalKnowledgePackage(
   currentCards: StudyFlashcard[],
   currentStore: ExternalKnowledgeStore | undefined,
   pkg: ExternalKnowledgePackageInput,
-  now: Date = new Date()
+  now: Date = new Date(),
+  options: {
+    verifiedSha256?: string;
+    integrityNote?: string;
+    activeSession?: ActiveReviewSession | null;
+  } = {}
 ): ExternalPackageMergeResult {
   const nowIso = now.toISOString();
   const baseStore: ExternalKnowledgeStore = currentStore ?? createEmptyExternalKnowledgeStore();
+  const incomingSeries = derivePackageSeries(pkg.package_id, pkg.package_series);
+  const verifiedSha256 = options.verifiedSha256 ?? pkg.package_sha256;
+  const integrityNote = options.integrityNote ?? SHA256_INTEGRITY_DISCLAIMER;
 
-  // 1. Merge sources
+  // === PRE-FLIGHT 1: Build indexes of existing cards & packages ===
+  const nonExternalCardIds = new Set<string>();
+  const existingExternalByUpstreamId = new Map<string, { index: number; card: StudyFlashcard }>();
+
+  currentCards.forEach((card, index) => {
+    if (card.source === 'external-pack') {
+      const upstreamId = getExternalUpstreamCardId(card);
+      existingExternalByUpstreamId.set(upstreamId, { index, card });
+      existingExternalByUpstreamId.set(card.id, { index, card });
+    } else {
+      nonExternalCardIds.add(card.id);
+    }
+  });
+
+  // === PRE-FLIGHT 2: Package-level version monotonicity within same series ===
+  const existingSameSeriesPackages = baseStore.packages.filter(
+    (p) => derivePackageSeries(p.package_id, p.package_series) === incomingSeries
+  );
+  const latestSameSeriesPkg = existingSameSeriesPackages[0];
+  if (latestSameSeriesPkg) {
+    const orderCmp = comparePackageVersionOrder(pkg, latestSameSeriesPkg);
+    if (orderCmp < 0) {
+      return {
+        ok: false,
+        code: 'VERSION_DOWNGRADE',
+        error: `版本回退已被拒绝：传入知识包 ${pkg.package_id}（${pkg.schema_version}）低于当前已导入版本 ${latestSameSeriesPkg.package_id}（${latestSameSeriesPkg.schema_version}），不能用旧版本覆盖新版本。`,
+      };
+    }
+  }
+
+  // Collect explicit revocation maps from package
+  const revokedFactReasons = new Map<
+    string,
+    { status: 'revoked' | 'superseded'; reason?: string; supersededBy?: string; revokedAt?: string }
+  >();
+  const revokedCardReasons = new Map<
+    string,
+    { status: 'revoked' | 'superseded'; reason?: string; supersededBy?: string; revokedAt?: string }
+  >();
+
+  for (const factId of pkg.revoked_fact_ids ?? []) {
+    revokedFactReasons.set(factId, {
+      status: 'revoked',
+      reason: '上游知识库已撤回该知识事实',
+      revokedAt: nowIso,
+    });
+  }
+  for (const cardId of pkg.revoked_card_ids ?? []) {
+    revokedCardReasons.set(cardId, {
+      status: 'revoked',
+      reason: '上游知识库已撤回该学习卡片',
+      revokedAt: nowIso,
+    });
+  }
+  for (const entry of pkg.revocations ?? []) {
+    const info = {
+      status: (entry.superseded_by ? 'superseded' : 'revoked') as 'revoked' | 'superseded',
+      reason: entry.reason ?? '上游知识库已撤回',
+      supersededBy: entry.superseded_by,
+      revokedAt: entry.revoked_at ?? nowIso,
+    };
+    if (entry.target === 'fact') {
+      revokedFactReasons.set(entry.id, info);
+    } else if (entry.target === 'card') {
+      revokedCardReasons.set(entry.id, info);
+    } else {
+      // Auto-target both maps if target omitted
+      revokedFactReasons.set(entry.id, info);
+      revokedCardReasons.set(entry.id, info);
+    }
+  }
+
+  // === PRE-FLIGHT 3: Validate EVERY incoming fact for cross-package conflicts & revision monotonicity ===
+  const incomingFactMap = new Map<string, ExternalKnowledgeFact>();
+  let addedFacts = 0;
+  let updatedFacts = 0;
+  let unchangedFacts = 0;
+
+  for (const rawFact of pkg.facts) {
+    const revEntry = revokedFactReasons.get(rawFact.id);
+    const effectiveLifecycle: ExternalLifecycleStatus =
+      revEntry?.status ?? normalizeLifecycle(rawFact.status, rawFact.lifecycle_status);
+    const taggedFact: ExternalKnowledgeFact = {
+      ...rawFact,
+      lifecycle_status: effectiveLifecycle,
+      revoked_reason: rawFact.revoked_reason ?? revEntry?.reason,
+      superseded_by: rawFact.superseded_by ?? revEntry?.supersededBy,
+      package_id: pkg.package_id,
+      package_series: incomingSeries,
+      schema_version: pkg.schema_version,
+    };
+
+    const existingFact = baseStore.facts[taggedFact.id];
+    if (existingFact) {
+      const existingSeries = derivePackageSeries(
+        existingFact.package_id ?? '',
+        existingFact.package_series
+      );
+      if (existingSeries && incomingSeries && existingSeries !== incomingSeries) {
+        return {
+          ok: false,
+          code: 'CROSS_PACKAGE_ID_CONFLICT',
+          error: `跨包 ID 冲突：知识事实 "${taggedFact.id}" 已归属于知识库系列 "${existingSeries}"，禁止被不同系列知识包 "${incomingSeries}" 覆盖。`,
+        };
+      }
+
+      if (taggedFact.revision < existingFact.revision) {
+        return {
+          ok: false,
+          code: 'VERSION_DOWNGRADE',
+          error: `知识事实版本回退被拒绝："${taggedFact.id}" 传入 revision=${taggedFact.revision} 低于本地版本 revision=${existingFact.revision}，已中止导入。`,
+        };
+      }
+
+      if (taggedFact.revision === existingFact.revision) {
+        const isPackageRevocation =
+          Boolean(revEntry) &&
+          existingFact.lifecycle_status !== effectiveLifecycle;
+        const baselineTaggedFact: ExternalKnowledgeFact = isPackageRevocation
+          ? {
+              ...taggedFact,
+              lifecycle_status: existingFact.lifecycle_status,
+              revoked_reason: existingFact.revoked_reason,
+              superseded_by: existingFact.superseded_by,
+            }
+          : taggedFact;
+
+        if (factSemanticFingerprint(existingFact) !== factSemanticFingerprint(baselineTaggedFact)) {
+          return {
+            ok: false,
+            code: 'SAME_REVISION_CONFLICT',
+            error: `同版本内容冲突：知识事实 "${taggedFact.id}"（revision=${taggedFact.revision}）与本地已导入内容不一致，请先递增 fact revision 后再发布更新包。`,
+          };
+        }
+        if (isPackageRevocation) {
+          updatedFacts += 1;
+        } else {
+          unchangedFacts += 1;
+        }
+      } else {
+        updatedFacts += 1;
+      }
+    } else {
+      addedFacts += 1;
+    }
+
+    incomingFactMap.set(taggedFact.id, taggedFact);
+  }
+
+  // === PRE-FLIGHT 4: Validate EVERY incoming card for namespace collisions, cross-package conflicts & revision monotonicity ===
+  interface PreparedCardAction {
+    kind: 'add' | 'update' | 'unchanged';
+    existingIndex?: number;
+    existingCard?: StudyFlashcard;
+    incoming: ExternalKnowledgeCardInput;
+    fact: ExternalKnowledgeFact;
+    existingFact?: ExternalKnowledgeFact;
+    effectiveLifecycle: ExternalLifecycleStatus;
+    revokedReason?: string;
+    revokedAt?: string;
+    supersededBy?: string;
+  }
+
+  const cardActions: PreparedCardAction[] = [];
+
+  for (const extCard of pkg.cards) {
+    const namespacedId = makeNamespacedExternalCardId(extCard.id);
+
+    // Protect built-in & user-created cards against BOTH raw and namespaced ID collisions
+    if (nonExternalCardIds.has(extCard.id) || nonExternalCardIds.has(namespacedId)) {
+      return {
+        ok: false,
+        code: 'BUILTIN_OR_USER_ID_CONFLICT',
+        error: `ID 冲突：外部卡片 "${extCard.id}" 与内置或用户自建卡片 ID 冲突，禁止覆盖现有卡片，已中止导入。`,
+      };
+    }
+
+    const fact = incomingFactMap.get(extCard.fact_id) ?? baseStore.facts[extCard.fact_id];
+    if (!fact) {
+      return {
+        ok: false,
+        code: 'SCHEMA_INVALID',
+        error: `学习卡片 "${extCard.id}" 引用的知识事实 "${extCard.fact_id}" 不存在，已中止导入。`,
+      };
+    }
+
+    const factLifecycle = normalizeLifecycle(fact.status, fact.lifecycle_status);
+    const cardRevEntry = revokedCardReasons.get(extCard.id);
+    const factRevEntry = revokedFactReasons.get(fact.id);
+
+    let effectiveLifecycle: ExternalLifecycleStatus = normalizeLifecycle(
+      extCard.status,
+      extCard.lifecycle_status
+    );
+    let revokedReason = extCard.revoked_reason;
+    let supersededBy = extCard.superseded_by;
+    let revokedAt: string | undefined;
+
+    if (cardRevEntry) {
+      effectiveLifecycle = cardRevEntry.status;
+      revokedReason = revokedReason ?? cardRevEntry.reason;
+      supersededBy = supersededBy ?? cardRevEntry.supersededBy;
+      revokedAt = cardRevEntry.revokedAt ?? nowIso;
+    } else if (factRevEntry || factLifecycle === 'revoked' || factLifecycle === 'superseded') {
+      effectiveLifecycle =
+        factRevEntry?.status ??
+        (factLifecycle === 'superseded' ? 'superseded' : 'revoked');
+      revokedReason = revokedReason ?? factRevEntry?.reason ?? fact.revoked_reason;
+      supersededBy = supersededBy ?? factRevEntry?.supersededBy ?? fact.superseded_by;
+      revokedAt = factRevEntry?.revokedAt ?? nowIso;
+    } else if (effectiveLifecycle === 'active' && factLifecycle === 'paused') {
+      effectiveLifecycle = 'paused';
+    } else if (effectiveLifecycle === 'revoked' || effectiveLifecycle === 'superseded') {
+      revokedAt = nowIso;
+    }
+
+    const existingMatch = existingExternalByUpstreamId.get(extCard.id);
+    const existingFact = baseStore.facts[extCard.fact_id];
+
+    if (existingMatch) {
+      const existingCard = existingMatch.card;
+      const prevMeta = existingCard.externalMeta;
+      const existingSeries = derivePackageSeries(
+        prevMeta?.packageId ?? '',
+        prevMeta?.packageSeries
+      );
+
+      if (existingSeries && incomingSeries && existingSeries !== incomingSeries) {
+        return {
+          ok: false,
+          code: 'CROSS_PACKAGE_ID_CONFLICT',
+          error: `跨包 ID 冲突：学习卡片 "${extCard.id}" 已归属于知识库系列 "${existingSeries}"，禁止被不同系列知识包 "${incomingSeries}" 覆盖。`,
+        };
+      }
+
+      const prevCardRev = prevMeta?.revision ?? 1;
+      if (extCard.revision < prevCardRev) {
+        return {
+          ok: false,
+          code: 'VERSION_DOWNGRADE',
+          error: `学习卡片版本回退被拒绝："${extCard.id}" 传入 revision=${extCard.revision} 低于本地版本 revision=${prevCardRev}，已中止导入。`,
+        };
+      }
+
+      if (prevMeta?.factId && prevMeta.factId !== extCard.fact_id && extCard.revision <= prevCardRev) {
+        return {
+          ok: false,
+          code: 'CROSS_PACKAGE_ID_CONFLICT',
+          error: `卡片关联冲突：学习卡片 "${extCard.id}" 在同版本 revision=${extCard.revision} 下修改了关联事实 ID（${prevMeta.factId} → ${extCard.fact_id}），已拒绝导入。`,
+        };
+      }
+
+      if (extCard.revision === prevCardRev) {
+        const factExplicit = normalizeExplicitSubjects(fact.exam_subjects, fact.exam_subject);
+        const existingFp = existingCardSemanticFingerprint(existingCard);
+        const prevLifecycle = prevMeta?.lifecycleStatus ?? 'active';
+        const isPackageRevocation =
+          Boolean(cardRevEntry || factRevEntry) && prevLifecycle !== effectiveLifecycle;
+        const incomingFp = incomingCardSemanticFingerprint(
+          extCard,
+          isPackageRevocation ? prevLifecycle : effectiveLifecycle,
+          isPackageRevocation ? prevMeta?.revokedReason ?? '' : revokedReason ?? '',
+          isPackageRevocation ? prevMeta?.supersededBy ?? '' : supersededBy ?? '',
+          factExplicit
+        );
+        if (existingFp !== incomingFp) {
+          return {
+            ok: false,
+            code: 'SAME_REVISION_CONFLICT',
+            error: `同版本内容冲突：学习卡片 "${extCard.id}"（revision=${extCard.revision}）与本地已导入内容不一致，请先递增 card revision 后再导入。`,
+          };
+        }
+
+        // Card itself is identical at same revision; check if its linked fact upgraded or package revoked it
+        const linkedFactUpgraded = fact.revision > (prevMeta?.factRevision ?? 1);
+        cardActions.push({
+          kind: linkedFactUpgraded || isPackageRevocation ? 'update' : 'unchanged',
+          existingIndex: existingMatch.index,
+          existingCard,
+          incoming: extCard,
+          fact,
+          existingFact,
+          effectiveLifecycle,
+          revokedReason,
+          revokedAt,
+          supersededBy,
+        });
+      } else {
+        cardActions.push({
+          kind: 'update',
+          existingIndex: existingMatch.index,
+          existingCard,
+          incoming: extCard,
+          fact,
+          existingFact,
+          effectiveLifecycle,
+          revokedReason,
+          revokedAt,
+          supersededBy,
+        });
+      }
+    } else {
+      cardActions.push({
+        kind: 'add',
+        incoming: extCard,
+        fact,
+        existingFact,
+        effectiveLifecycle,
+        revokedReason,
+        revokedAt,
+        supersededBy,
+      });
+    }
+  }
+
+  // === PRE-FLIGHT 5: Check same package_id tampering (same package_id + different SHA-256 with zero revision bumps) ===
+  const samePkgMeta = baseStore.packages.find((p) => p.package_id === pkg.package_id);
+  if (
+    samePkgMeta &&
+    samePkgMeta.verified_sha256 &&
+    verifiedSha256 &&
+    samePkgMeta.verified_sha256 !== verifiedSha256 &&
+    addedFacts === 0 &&
+    updatedFacts === 0 &&
+    cardActions.every((a) => a.kind === 'unchanged') &&
+    revokedCardReasons.size === 0 &&
+    revokedFactReasons.size === 0
+  ) {
+    return {
+      ok: false,
+      code: 'SAME_REVISION_CONFLICT',
+      error: `同包版本冲突：知识包 "${pkg.package_id}" 的内容摘要（SHA-256）已变更，但未递增 package_id 或卡片/事实版本号，已拒绝覆盖。`,
+    };
+  }
+
+  // === ALL PRE-FLIGHT CHECKS PASSED: Build next immutable state cleanly ===
   const nextSources: Record<string, ExternalKnowledgeSource> = {
     ...baseStore.sources,
     ...pkg.sources,
   };
 
-  // 2. Upsert facts keyed by stable fact.id
   const nextFacts: Record<string, ExternalKnowledgeFact> = { ...baseStore.facts };
-  let addedFacts = 0;
-  let updatedFacts = 0;
-
-  const incomingFactMap = new Map<string, ExternalKnowledgeFact>();
-  for (const rawFact of pkg.facts) {
-    const taggedFact: ExternalKnowledgeFact = {
-      ...rawFact,
-      package_id: pkg.package_id,
-      schema_version: pkg.schema_version,
-    };
-    incomingFactMap.set(taggedFact.id, taggedFact);
-    const existingFact = nextFacts[taggedFact.id];
-    if (!existingFact) {
-      addedFacts += 1;
-    } else if (hasFactChanged(existingFact, taggedFact)) {
-      updatedFacts += 1;
-    }
-    nextFacts[taggedFact.id] = taggedFact;
+  for (const [id, fact] of incomingFactMap.entries()) {
+    nextFacts[id] = fact;
   }
 
-  // 3. Upsert package metadata
-  const computedCounts = computePackageCounts(pkg);
-  const existingPkg = baseStore.packages.find((p) => p.package_id === pkg.package_id);
-  const nextPkgMeta: ImportedExternalPackageMeta = {
-    package_id: pkg.package_id,
-    schema_version: pkg.schema_version,
-    date: pkg.date,
-    language: pkg.language,
-    target_exam: pkg.target_exam,
-    purpose: pkg.purpose,
-    notice: pkg.notice,
-    production_release_status: pkg.production_release_status,
-    source_queue_sha256: pkg.source_queue_sha256,
-    package_sha256: pkg.package_sha256,
-    counts: computedCounts,
-    feedback_contract: pkg.feedback_contract ?? DEFAULT_FEEDBACK_CONTRACT,
-    importedAt: existingPkg?.importedAt ?? nowIso,
-    updatedAt: nowIso,
-  };
-  const nextPackages = [
-    nextPkgMeta,
-    ...baseStore.packages.filter((p) => p.package_id !== pkg.package_id),
-  ];
-
-  // 4. Incrementally merge cards while preserving FSRS history, stars, and suspended status
-  const existingCardIndexById = new Map<string, number>();
-  currentCards.forEach((c, idx) => existingCardIndexById.set(c.id, idx));
+  // Apply standalone fact revocations (even for facts not repeated in `pkg.facts`)
+  for (const [factId, revInfo] of revokedFactReasons.entries()) {
+    const existingFact = nextFacts[factId];
+    if (existingFact) {
+      const existingSeries = derivePackageSeries(
+        existingFact.package_id ?? '',
+        existingFact.package_series
+      );
+      if (!existingSeries || existingSeries === incomingSeries) {
+        nextFacts[factId] = {
+          ...existingFact,
+          lifecycle_status: revInfo.status,
+          revoked_reason: revInfo.reason ?? existingFact.revoked_reason,
+          superseded_by: revInfo.supersededBy ?? existingFact.superseded_by,
+        };
+      }
+    }
+  }
 
   const updatedCardsArray = [...currentCards];
   const newlyCreatedCards: StudyFlashcard[] = [];
@@ -306,12 +981,14 @@ export function mergeExternalKnowledgePackage(
   let addedCards = 0;
   let updatedCards = 0;
   let unchangedCards = 0;
+  let relearnFlaggedCards = 0;
+  let revokedCards = 0;
 
-  pkg.cards.forEach((extCard, idx) => {
-    const fact = incomingFactMap.get(extCard.fact_id) ?? nextFacts[extCard.fact_id];
-    if (!fact) return;
+  const totalIncomingCards = cardActions.length;
 
-    const subject = mapExternalFactToSubject(fact);
+  cardActions.forEach((action, idx) => {
+    const { incoming: extCard, fact, existingFact, effectiveLifecycle } = action;
+    const resolvedSubjects = resolveExternalSubjects(fact, extCard);
     const chapter = formatExternalChapter(fact.candidate_path);
     const firstEvidence = fact.evidence_refs[0];
     const sourceTitle = firstEvidence
@@ -328,8 +1005,10 @@ export function mergeExternalKnowledgePackage(
       .filter(Boolean)
       .join('｜');
 
-    const externalMeta: ExternalCardMeta = {
+    const baseExternalMeta: ExternalCardMeta = {
+      externalCardId: extCard.id,
       packageId: pkg.package_id,
+      packageSeries: incomingSeries,
       schemaVersion: pkg.schema_version,
       factId: fact.id,
       cardType: extCard.type,
@@ -344,45 +1023,23 @@ export function mergeExternalKnowledgePackage(
       distribution: fact.distribution,
       productionReleaseStatus: fact.production_release_status,
       feedbackEnabled: extCard.feedback_enabled !== false,
+      examSubjects: resolvedSubjects.subjects,
+      subjectClassificationSource: resolvedSubjects.subjectSource,
+      lifecycleStatus: effectiveLifecycle,
+      revokedReason: action.revokedReason,
+      revokedAt: action.revokedAt,
+      supersededBy: action.supersededBy,
     };
 
-    const existingIdx = existingCardIndexById.get(extCard.id);
-    if (existingIdx !== undefined) {
-      const existingCard = updatedCardsArray[existingIdx];
-      const changed = hasCardContentChanged(
-        existingCard,
-        extCard.front,
-        extCard.back,
-        subject,
-        chapter,
-        linkNote,
-        externalMeta
-      );
-      if (changed) {
-        updatedCards += 1;
-      } else {
-        unchangedCards += 1;
-      }
-
-      // Strictly preserve existing fsrs, starred, createdAt, suspended, suspendedReason, suspendedAt
-      updatedCardsArray[existingIdx] = {
-        ...existingCard,
-        subject,
-        chapter,
-        front: extCard.front,
-        back: extCard.back,
-        mnemonic: existingCard.source === 'external-pack' ? '' : existingCard.mnemonic,
-        linkNote,
-        source: 'external-pack',
-        verificationStatus: 'external-beta',
-        externalMeta,
-      };
-    } else {
+    if (action.kind === 'add') {
       addedCards += 1;
+      if (effectiveLifecycle === 'revoked' || effectiveLifecycle === 'superseded') {
+        revokedCards += 1;
+      }
       const created = createStudyFlashcard(
         {
-          id: extCard.id,
-          subject,
+          id: makeNamespacedExternalCardId(extCard.id),
+          subject: resolvedSubjects.primarySubject,
           chapter,
           cardKind: extCard.type === 'cloze' ? 'cloze' : 'concept',
           front: extCard.front,
@@ -392,17 +1049,196 @@ export function mergeExternalKnowledgePackage(
           linkNote,
           source: 'external-pack',
           verificationStatus: 'external-beta',
-          externalMeta,
+          suspended: effectiveLifecycle === 'paused' ? true : undefined,
+          externalMeta: baseExternalMeta,
         },
-        new Date(now.getTime() - (pkg.cards.length - idx))
+        new Date(now.getTime() - (totalIncomingCards - idx))
       );
+      if (effectiveLifecycle === 'paused') {
+        created.suspendedReason = action.revokedReason || '上游知识库已暂停此卡';
+        created.suspendedAt = nowIso;
+      }
       newlyCreatedCards.push(created);
+      return;
     }
+
+    const existingIdx = action.existingIndex!;
+    const existingCard = action.existingCard!;
+    const prevMeta = existingCard.externalMeta;
+
+    if (action.kind === 'unchanged') {
+      unchangedCards += 1;
+      // Preserve exact state (idempotent); backfill namespace/subject metadata if missing from v0.1 migration
+      if (
+        !prevMeta?.externalCardId ||
+        !prevMeta?.packageSeries ||
+        !prevMeta?.examSubjects ||
+        !prevMeta?.subjectClassificationSource
+      ) {
+        updatedCardsArray[existingIdx] = {
+          ...existingCard,
+          externalMeta: {
+            ...baseExternalMeta,
+            needsRelearn: prevMeta?.needsRelearn,
+            previousBack: prevMeta?.previousBack,
+            revisionUpdatedAt: prevMeta?.revisionUpdatedAt,
+            revisionChangeNote: prevMeta?.revisionChangeNote,
+          },
+        };
+      }
+      return;
+    }
+
+    // action.kind === 'update'
+    updatedCards += 1;
+    const isNowRevoked = effectiveLifecycle === 'revoked' || effectiveLifecycle === 'superseded';
+    const wasRevoked = isCardRevoked(existingCard);
+    if (isNowRevoked && !wasRevoked) {
+      revokedCards += 1;
+    }
+
+    const substantiveChanged =
+      !isNowRevoked &&
+      isSubstantiveAnswerChange(
+        existingCard.back,
+        extCard.back,
+        existingFact?.statement,
+        fact.statement
+      );
+
+    let nextFsrs = existingCard.fsrs;
+    let needsRelearn = prevMeta?.needsRelearn;
+    let previousBack = prevMeta?.previousBack;
+    let revisionUpdatedAt = prevMeta?.revisionUpdatedAt;
+    let revisionChangeNote = prevMeta?.revisionChangeNote;
+
+    if (substantiveChanged) {
+      needsRelearn = true;
+      previousBack = existingCard.back;
+      revisionUpdatedAt = nowIso;
+      revisionChangeNote = '答案内容已实质修订，请重新学习核对后再计入掌握';
+      relearnFlaggedCards += 1;
+
+      // Preserve FSRS learning history (`reps`, `lapses`, `last_review`),
+      // but bring an already-reviewed card due immediately so it is NOT treated as mastered.
+      if (existingCard.fsrs.reps > 0 && new Date(existingCard.fsrs.due).getTime() > now.getTime()) {
+        nextFsrs = {
+          ...existingCard.fsrs,
+          due: nowIso,
+        };
+      }
+    }
+
+    const nextSuspended =
+      effectiveLifecycle === 'paused' ? true : existingCard.suspended;
+    const nextSuspendedReason =
+      effectiveLifecycle === 'paused'
+        ? action.revokedReason || existingCard.suspendedReason || '上游知识库已暂停此卡'
+        : existingCard.suspendedReason;
+    const nextSuspendedAt =
+      effectiveLifecycle === 'paused'
+        ? existingCard.suspendedAt || nowIso
+        : existingCard.suspendedAt;
+
+    // Strictly preserve existing card ID, fsrs history, starred, and user pause status
+    updatedCardsArray[existingIdx] = {
+      ...existingCard,
+      subject: resolvedSubjects.primarySubject,
+      chapter,
+      front: extCard.front,
+      back: extCard.back,
+      mnemonic: existingCard.source === 'external-pack' ? '' : existingCard.mnemonic,
+      linkNote,
+      source: 'external-pack',
+      verificationStatus: 'external-beta',
+      suspended: nextSuspended,
+      suspendedReason: nextSuspendedReason,
+      suspendedAt: nextSuspendedAt,
+      fsrs: nextFsrs,
+      externalMeta: {
+        ...baseExternalMeta,
+        needsRelearn,
+        previousBack,
+        revisionUpdatedAt,
+        revisionChangeNote,
+      },
+    };
   });
 
+  // Apply standalone revocations (via revoked_card_ids / revoked_fact_ids / revocations) to existing cards not listed in pkg.cards
+  const processedCardUpstreamIds = new Set(pkg.cards.map((c) => c.id));
+  for (let i = 0; i < updatedCardsArray.length; i++) {
+    const card = updatedCardsArray[i];
+    if (card.source !== 'external-pack' || !card.externalMeta) continue;
+    const upstreamId = getExternalUpstreamCardId(card);
+    if (processedCardUpstreamIds.has(upstreamId)) continue;
+
+    const cardSeries = derivePackageSeries(
+      card.externalMeta.packageId,
+      card.externalMeta.packageSeries
+    );
+    if (cardSeries && cardSeries !== incomingSeries) continue;
+
+    const cardRev = revokedCardReasons.get(upstreamId) ?? revokedCardReasons.get(card.id);
+    const factRev = revokedFactReasons.get(card.externalMeta.factId);
+    const rev = cardRev ?? factRev;
+    if (rev) {
+      const alreadyRevoked = isCardRevoked(card);
+      if (!alreadyRevoked) {
+        revokedCards += 1;
+      }
+      updatedCardsArray[i] = {
+        ...card,
+        externalMeta: {
+          ...card.externalMeta,
+          lifecycleStatus: rev.status,
+          revokedReason: rev.reason ?? card.externalMeta.revokedReason,
+          revokedAt: rev.revokedAt ?? card.externalMeta.revokedAt ?? nowIso,
+          supersededBy: rev.supersededBy ?? card.externalMeta.supersededBy,
+        },
+      };
+    }
+  }
+
   const nextCards = [...updatedCardsArray, ...newlyCreatedCards];
+  const nextActiveSession = stripUnavailableFromSession(options.activeSession, nextCards);
+
+  const computedCounts = computePackageCounts(pkg);
+  const existingPkg = baseStore.packages.find((p) => p.package_id === pkg.package_id);
+  const nextPkgMeta: ImportedExternalPackageMeta = {
+    package_id: pkg.package_id,
+    package_series: incomingSeries,
+    schema_version: pkg.schema_version,
+    date: pkg.date,
+    language: pkg.language,
+    target_exam: pkg.target_exam,
+    purpose: pkg.purpose,
+    notice: pkg.notice,
+    production_release_status: pkg.production_release_status,
+    source_queue_sha256: pkg.source_queue_sha256,
+    package_sha256: pkg.package_sha256,
+    verified_sha256: verifiedSha256,
+    integrity_note: integrityNote,
+    counts: computedCounts,
+    feedback_contract: pkg.feedback_contract ?? DEFAULT_FEEDBACK_CONTRACT,
+    importedAt: existingPkg?.importedAt ?? nowIso,
+    updatedAt: nowIso,
+  };
+  const nextPackages = [
+    nextPkgMeta,
+    ...baseStore.packages.filter((p) => p.package_id !== pkg.package_id),
+  ];
+
+  const isIdempotent =
+    Boolean(existingPkg) &&
+    addedCards === 0 &&
+    updatedCards === 0 &&
+    addedFacts === 0 &&
+    updatedFacts === 0 &&
+    revokedCards === 0;
 
   return {
+    ok: true,
     nextCards,
     nextExternalKnowledge: {
       packages: nextPackages,
@@ -410,15 +1246,23 @@ export function mergeExternalKnowledgePackage(
       facts: nextFacts,
       feedbacks: baseStore.feedbacks,
     },
+    nextActiveSession,
     summary: {
       packageId: pkg.package_id,
+      packageSeries: incomingSeries,
       schemaVersion: pkg.schema_version,
-      isUpdate: Boolean(existingPkg),
+      verifiedSha256,
+      integrityNote,
+      isUpdate: Boolean(existingPkg) || existingSameSeriesPackages.length > 0,
+      idempotent: isIdempotent,
       addedCards,
       updatedCards,
       unchangedCards,
+      relearnFlaggedCards,
+      revokedCards,
       addedFacts,
       updatedFacts,
+      unchangedFacts,
       totalSources: Object.keys(nextSources).length,
       distinctCandidateIds: computedCounts.distinct_candidate_ids,
     },
@@ -436,6 +1280,8 @@ export interface ExternalCandidatePointGroup {
   cards: StudyFlashcard[];
   dueCount: number;
   suspendedCount: number;
+  revokedCount: number;
+  relearnCount: number;
 }
 
 export interface ExternalChapterGroup {
@@ -446,6 +1292,8 @@ export interface ExternalChapterGroup {
   cardCount: number;
   dueCount: number;
   suspendedCount: number;
+  revokedCount: number;
+  relearnCount: number;
 }
 
 export interface ExternalSectionGroup {
@@ -455,6 +1303,8 @@ export interface ExternalSectionGroup {
   cardCount: number;
   dueCount: number;
   suspendedCount: number;
+  revokedCount: number;
+  relearnCount: number;
   candidateCount: number;
 }
 
@@ -512,6 +1362,8 @@ export function buildExternalTaxonomy(
         cards: [],
         dueCount: 0,
         suspendedCount: 0,
+        revokedCount: 0,
+        relearnCount: 0,
       };
       candMap.set(fact.candidate_id, candGroup);
     }
@@ -520,10 +1372,17 @@ export function buildExternalTaxonomy(
     const linked = cardsByFactId.get(fact.id) ?? [];
     for (const c of linked) {
       candGroup.cards.push(c);
-      if (c.suspended) {
+      if (isCardRevoked(c)) {
+        candGroup.revokedCount += 1;
+      } else if (c.suspended) {
         candGroup.suspendedCount += 1;
-      } else if (isCardDue(c, now)) {
-        candGroup.dueCount += 1;
+      } else {
+        if (c.externalMeta?.needsRelearn) {
+          candGroup.relearnCount += 1;
+        }
+        if (isCardDue(c, now)) {
+          candGroup.dueCount += 1;
+        }
       }
     }
   }
@@ -535,6 +1394,8 @@ export function buildExternalTaxonomy(
     let secCards = 0;
     let secDue = 0;
     let secSuspended = 0;
+    let secRevoked = 0;
+    let secRelearn = 0;
     let secCandidates = 0;
 
     for (const [chapter, candMap] of chapterMap.entries()) {
@@ -544,6 +1405,8 @@ export function buildExternalTaxonomy(
       const cardCount = candidates.reduce((sum, c) => sum + c.cards.length, 0);
       const dueCount = candidates.reduce((sum, c) => sum + c.dueCount, 0);
       const suspendedCount = candidates.reduce((sum, c) => sum + c.suspendedCount, 0);
+      const revokedCount = candidates.reduce((sum, c) => sum + c.revokedCount, 0);
+      const relearnCount = candidates.reduce((sum, c) => sum + c.relearnCount, 0);
 
       chapters.push({
         chapter,
@@ -553,12 +1416,16 @@ export function buildExternalTaxonomy(
         cardCount,
         dueCount,
         suspendedCount,
+        revokedCount,
+        relearnCount,
       });
 
       secFacts += factCount;
       secCards += cardCount;
       secDue += dueCount;
       secSuspended += suspendedCount;
+      secRevoked += revokedCount;
+      secRelearn += relearnCount;
       secCandidates += candidates.length;
     }
 
@@ -569,11 +1436,15 @@ export function buildExternalTaxonomy(
       cardCount: secCards,
       dueCount: secDue,
       suspendedCount: secSuspended,
+      revokedCount: secRevoked,
+      relearnCount: secRelearn,
       candidateCount: secCandidates,
     });
   }
 
-  return sections.sort((a, b) => b.factCount - a.factCount || a.section.localeCompare(b.section, 'zh-CN'));
+  return sections.sort(
+    (a, b) => b.factCount - a.factCount || a.section.localeCompare(b.section, 'zh-CN')
+  );
 }
 
 export interface RelatedExternalItem {
@@ -586,11 +1457,6 @@ export interface RelatedExternalKnowledge {
   sameTopic: RelatedExternalItem[];
 }
 
-/**
- * Finds related knowledge facts/cards for a given external fact:
- * 1) Same candidate_id exam point
- * 2) Same topic/chapter (excluding same candidate_id to avoid duplicates)
- */
 export function getRelatedExternalKnowledge(
   factId: string,
   factsRecord: Record<string, ExternalKnowledgeFact>,
@@ -670,7 +1536,8 @@ export function createKnowledgeFeedbackRecord(
   const meta = input.card.externalMeta;
   const record: KnowledgeFeedbackRecord = {
     id: `fb-${now.getTime()}-${Math.random().toString(36).slice(2, 7)}`,
-    card_id: input.card.id,
+    // Always export the upstream external card_id (unprefixed) for ChatGPT ingestion
+    card_id: getExternalUpstreamCardId(input.card),
     fact_id: meta?.factId ?? input.fact?.id,
     package_id: meta?.packageId ?? input.fact?.package_id,
     schema_version: meta?.schemaVersion ?? input.fact?.schema_version,

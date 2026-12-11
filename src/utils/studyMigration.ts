@@ -204,8 +204,17 @@ export function migrateStudyState(
     mergedProfile.lastStudiedEntryId = undefined;
   }
 
-  // Sanitize activeSession to ensure referenced cardIds exist, are not suspended, and have no duplicates
-  const activeCardIdSet = new Set(mergedCards.filter((c) => !c.suspended).map((c) => c.id));
+  // Sanitize activeSession to ensure referenced cardIds exist, are not suspended or revoked, and have no duplicates
+  const activeCardIdSet = new Set(
+    mergedCards
+      .filter(
+        (c) =>
+          !c.suspended &&
+          c.externalMeta?.lifecycleStatus !== 'revoked' &&
+          c.externalMeta?.lifecycleStatus !== 'superseded'
+      )
+      .map((c) => c.id)
+  );
   let safeSession: ActiveReviewSession | null = null;
   if (raw.activeSession && Array.isArray(raw.activeSession.cardIds)) {
     const validCardIds = Array.from(

@@ -16,7 +16,10 @@ import type {
   KnowledgeFeedbackRecord,
   StudyFlashcard,
 } from '../types/study';
-import { DEFAULT_FEEDBACK_CONTRACT } from '../utils/externalKnowledge';
+import {
+  DEFAULT_FEEDBACK_CONTRACT,
+  getExternalUpstreamCardId,
+} from '../utils/externalKnowledge';
 
 interface KnowledgeFeedbackModalProps {
   card: StudyFlashcard;
@@ -106,11 +109,13 @@ export const KnowledgeFeedbackModal: React.FC<KnowledgeFeedbackModalProps> = ({
     setComment('');
   };
 
+  const upstreamCardId = getExternalUpstreamCardId(card);
+
   const handleExport = (onlyThisCard: boolean) => {
-    const json = onExportFeedbackJson(onlyThisCard ? card.id : undefined);
+    const json = onExportFeedbackJson(onlyThisCard ? upstreamCardId : undefined);
     const today = new Date().toISOString().slice(0, 10);
     const name = onlyThisCard
-      ? `nurnote-feedback-${card.id.replace(/[^a-zA-Z0-9_-]/g, '_')}-${today}.json`
+      ? `nurnote-feedback-${upstreamCardId.replace(/[^a-zA-Z0-9_-]/g, '_')}-${today}.json`
       : `nurnote-feedback-all-${today}.json`;
     triggerJsonDownload(json, name);
     setExportMsg(`已导出结构化反馈文件 ${name}`);
@@ -155,7 +160,7 @@ export const KnowledgeFeedbackModal: React.FC<KnowledgeFeedbackModalProps> = ({
         {/* Original Record Summary */}
         <div className="rounded-2xl bg-[#F6F9F9] dark:bg-[#0D1418] border border-slate-200/80 dark:border-slate-800 p-3.5 space-y-1.5 text-xs">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400 font-mono-num">
-            <span>ID: {card.id}</span>
+            <span>ID: {upstreamCardId}</span>
             <span>·</span>
             <span>rev.{meta?.revision ?? 1}</span>
             {meta?.originRecordSha256 && (

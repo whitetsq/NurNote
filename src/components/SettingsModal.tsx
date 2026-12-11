@@ -26,7 +26,11 @@ import {
   type ReleaseCheckInfo,
 } from '../utils/appUpdate';
 import { clearAccessSession, setAccessSession } from '../utils/authSession';
-import { DEFAULT_EXTERNAL_BETA_PACK_URL } from '../utils/externalKnowledge';
+import { getControlledKnowledgePackUrl } from '../utils/externalKnowledge';
+import {
+  formatStorageBytes,
+  type StorageUsageSnapshot,
+} from '../utils/studyStorage';
 import {
   getNotificationPermissionStatus,
   requestNotificationPermissionOnDemand,
@@ -49,6 +53,7 @@ export interface AuthStatusPayload {
 interface SettingsModalProps {
   currentVersion: string;
   externalKnowledge?: ExternalKnowledgeStore;
+  storageUsage?: StorageUsageSnapshot;
   onClose: () => void;
   onExportBackup: () => string;
   onImportBackup: (rawText: string) => BackupImportResult;
@@ -62,6 +67,7 @@ interface SettingsModalProps {
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   currentVersion,
   externalKnowledge,
+  storageUsage,
   onClose,
   onExportBackup,
   onImportBackup,
@@ -221,6 +227,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     reader.readAsText(file);
   };
 
+  const controlledPackUrl = getControlledKnowledgePackUrl();
+
+  const formatExternalImportMessage = (result: ExternalPackageImportResult): { type: 'ok' | 'err'; text: string } => {
+    if (!result.ok) {
+      return { type: 'err', text: result.error };
+    }
+    const s = result.summary;
+    if (s.idempotent) {
+      return {
+        type: 'ok',
+        text: `幂等校验通过（${s.packageId} · ${s.schemaVersion}）：SHA-256 完整性已验，内容与本地版本完全一致，未重复写入。`,
+      };
+    }
+    const extras: string[] = [];
+    if (s.relearnFlaggedCards > 0) extras.push(`${s.relearnFlaggedCards} 张答案修订待重学`);
+    if (s.revokedCards > 0) extras.push(`${s.revokedCards} 张已撤回`);
+    return {
+      type: 'ok',
+      text: `${s.isUpdate ? '增量更新' : '导入'}成功（${s.packageId} · SHA-256 已验）：新增 ${s.addedCards} 张、更新 ${s.updatedCards} 张、不变 ${s.unchangedCards} 张${
+        extras.length > 0 ? `（${extras.join('，')}）` : ''
+      }，FSRS 历史已保留。`,
+    };
+  };
+
   const handleExtPackFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !onImportExternalKnowledge) return;
@@ -229,40 +259,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     reader.onload = () => {
       const text = typeof reader.result === 'string' ? reader.result : '';
       const result = onImportExternalKnowledge(text);
-      if (result.ok) {
-        const s = result.summary;
-        setExtMsg({
-          type: 'ok',
-          text: `${s.isUpdate ? '增量更新' : '导入'}成功（${s.packageId}）：新增 ${s.addedCards} 张、更新 ${s.updatedCards} 张、不变 ${s.unchangedCards} 张，FSRS 历史已保留。`,
-        });
-      } else {
-        setExtMsg({ type: 'err', text: result.error });
-      }
+      setExtMsg(formatExternalImportMessage(result));
       if (extPackInputRef.current) extPackInputRef.current.value = '';
     };
     reader.readAsText(file);
   };
 
-  const handleLoadBetaPackInSettings = async () => {
-    if (!onImportExternalKnowledge) return;
+  const handleLoadControlledPackInSettings = async () => {
+    if (!onImportExternalKnowledge || !controlledPackUrl) return;
     setExtMsg(null);
     setLoadingBetaPack(true);
     try {
-      const res = await fetch(DEFAULT_EXTERNAL_BETA_PACK_URL, { cache: 'no-store' });
+      const res = await fetch(controlledPackUrl, { cache: 'no-store' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const raw = await res.text();
       const result = onImportExternalKnowledge(raw);
-      if (result.ok) {
-        const s = result.summary;
-        setExtMsg({
-          type: 'ok',
-          text: `已载入 ${s.packageId}（${s.schemaVersion}）：新增 ${s.addedCards} 张、更新 ${s.updatedCards} 张、不变 ${s.unchangedCards} 张。`,
-        });
-      } else {
-        setExtMsg({ type: 'err', text: result.error });
-      }
+      setExtMsg(formatExternalImportMessage(result));
     } catch {
-      setExtMsg({ type: 'err', text: '读取随附首版试学包失败，请改用本地 JSON 导入。' });
+      setExtMsg({ type: 'err', text: '读取受控分发知识包失败，请改用本地 JSON 导入。' });
     } finally {
       setLoadingBetaPack(false);
     }
@@ -518,17 +532,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#0E746D] text-white text-xs font-semibold hover:bg-[#0B5E58] inline-flex items-center gap-1.5 whitespace-nowrap"
               >
                 <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>导入 / 更新 JSON 知识包</span>
+                <span>导入 / 更新本地 JSON 知识包</span>
               </button>
-              <button
-                type="button"
-                onClick={handleLoadBetaPackInSettings}
-                disabled={loadingBetaPack}
-                className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[#CBE0DD] dark:border-[#1E3B40] text-[#0E746D] dark:text-[#5EEAD4] text-xs font-semibold hover:bg-[#EEF5F4] dark:hover:bg-[#132629] disabled:opacity-60 inline-flex items-center gap-1.5 whitespace-nowrap"
-              >
-                {loadingBetaPack && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
-                <span>载入 beta-0.1 试学包</span>
-              </button>
+              {controlledPackUrl && (
+                <button
+                  type="button"
+                  onClick={handleLoadControlledPackInSettings}
+                  disabled={loadingBetaPack}
+                  className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[#CBE0DD] dark:border-[#1E3B40] text-[#0E746D] dark:text-[#5EEAD4] text-xs font-semibold hover:bg-[#EEF5F4] dark:hover:bg-[#132629] disabled:opacity-60 inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  {loadingBetaPack && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
+                  <span>从受控分发地址同步</span>
+                </button>
+              )}
               {onExportFeedbackJson && (
                 <button
                   type="button"
@@ -541,6 +557,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </button>
               )}
             </div>
+            <p className="text-[11px] text-slate-400 dark:text-slate-500 leading-relaxed">
+              私有试学知识包已与公开代码仓库分离；写入前自动重算规范化 JSON 的 SHA-256（仅校验文件完整性，不等同于发布者身份认证）。
+            </p>
 
             {extMsg && (
               <p
@@ -561,12 +580,49 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <section className="pt-5 border-t border-slate-100 dark:border-slate-800 space-y-3.5">
           <div>
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              学习记录备份与恢复
+              学习记录备份与本地容量
             </h3>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
               所有闪卡 FSRS 复习进度与拍题本默认保存在本机。换手机、卸载重装或清缓存前，建议导出 JSON 备份文件妥善保管。
             </p>
           </div>
+
+          {storageUsage && (
+            <div className="rounded-2xl bg-[#F6F9F9] dark:bg-[#0E171B] border border-slate-200/80 dark:border-slate-800 p-3 space-y-2 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-slate-700 dark:text-slate-200">
+                  LocalStorage 已用容量
+                </span>
+                <span className="font-mono-num text-slate-600 dark:text-slate-300 tabular-nums">
+                  {formatStorageBytes(storageUsage.usedBytes)} / {formatStorageBytes(storageUsage.hardLimitBytes)} ({storageUsage.usagePercent}%)
+                </span>
+              </div>
+              <div className="h-1.5 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all ${
+                    storageUsage.level === 'critical'
+                      ? 'bg-rose-600 dark:bg-rose-400'
+                      : storageUsage.level === 'warning'
+                      ? 'bg-amber-500 dark:bg-amber-400'
+                      : 'bg-[#0E746D] dark:bg-[#2DD4BF]'
+                  }`}
+                  style={{ width: `${Math.max(4, Math.min(100, storageUsage.usagePercent))}%` }}
+                />
+              </div>
+              <p
+                className={`text-[11px] leading-relaxed ${
+                  storageUsage.level === 'critical'
+                    ? 'text-rose-700 dark:text-rose-300 font-medium'
+                    : storageUsage.level === 'warning'
+                    ? 'text-amber-800 dark:text-amber-300 font-medium'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                {storageUsage.warningMessage ??
+                  '当前本地容量充足；已通过统一存储适配层管理读写，为后续迁入 IndexedDB 预留接口。'}
+              </p>
+            </div>
+          )}
 
           <input
             ref={fileInputRef}
