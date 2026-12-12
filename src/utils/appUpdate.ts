@@ -1,3 +1,8 @@
+import { apiFetch } from './apiClient';
+
+export const isTrial = import.meta.env?.MODE === 'private';
+const trialUrl = 'https://raw.githubusercontent.com/whitetsq/NurNote/main/updates/trial.json';
+
 export interface ReleaseCheckInfo {
   ok: boolean;
   latestVersion: string;
@@ -8,7 +13,45 @@ export interface ReleaseCheckInfo {
   publishedAt?: string;
 }
 
-const SKIPPED_VERSION_KEY = 'nurnote_skipped_apk_version';
+const SKIPPED_VERSION_KEY = isTrial ? 'nurnote_skipped_trial_version' : 'nurnote_skipped_apk_version';
+
+// The trial feed is informational only. Never accept a download target from it.
+export function parseTrialRelease(input: unknown): ReleaseCheckInfo {
+  const data = input as Record<string, unknown> | null;
+  if (data?.applicationId !== 'com.nurnote.app.trial' ||
+      typeof data.version !== 'string' || !/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(data.version) ||
+      typeof data.versionCode !== 'number' || !Number.isSafeInteger(data.versionCode) ||
+      data.versionCode <= 0 || typeof data.notes !== 'string' || data.notes.length > 500) {
+    throw new Error('试学版更新清单无效');
+  }
+  return { ok: true, tagName: 'v' + data.version, latestVersion: data.version,
+    releaseNotes: data.notes, releaseUrl: '', apkDownloadUrl: '' };
+}
+
+export async function checkRelease(signal?: AbortSignal): Promise<ReleaseCheckInfo> {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  if (signal?.aborted) abort();
+  signal?.addEventListener('abort', abort, { once: true });
+  const timer = setTimeout(abort, 5000);
+  try {
+    const options: RequestInit = { signal: controller.signal, cache: 'no-store' };
+    const response = isTrial
+      ? await fetch(trialUrl, { ...options, credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error' })
+      : await apiFetch('/api/app/latest-release', options);
+    if (!response.ok) throw new Error('更新服务不可用');
+    const data = await response.json();
+    if (isTrial) return parseTrialRelease(data);
+    if (!data?.ok || typeof data.latestVersion !== 'string' || !parseSemver(data.latestVersion) ||
+        typeof data.releaseUrl !== 'string' || !data.releaseUrl.startsWith('https://github.com/')) {
+      throw new Error('暂无有效的正式版本信息');
+    }
+    return data;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
+  }
+}
 
 export function normalizeVersion(raw: string): string {
   return raw.trim().replace(/^v/i, '').split('-')[0].split('+')[0];

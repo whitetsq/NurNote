@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { compareVersions, normalizeVersion, shouldPromptApkUpdate } from './appUpdate';
+import { parseTrialRelease, compareVersions, normalizeVersion, shouldPromptApkUpdate } from './appUpdate';
 
 test('normalizeVersion strips v prefix and prerelease suffixes', () => {
   assert.equal(normalizeVersion('v1.0.2'), '1.0.2');
@@ -64,4 +64,17 @@ test('shouldPromptApkUpdate only auto-prompts in native APK when newer and not s
     }),
     true
   );
+});
+
+test('trial release checks reject other channels and discard download links', () => {
+  const trial = { applicationId: 'com.nurnote.app.trial', version: '2.0.3', versionCode: 6,
+    notes: '试学版更新', releaseUrl: 'https://example.org/', apkDownloadUrl: 'https://example.org/x.apk' };
+  const info = parseTrialRelease(trial);
+  assert.equal(info.latestVersion, trial.version);
+  assert.equal(info.apkDownloadUrl, '');
+  assert.equal(info.releaseUrl, '');
+  for (const input of [null, {}, { ...trial, applicationId: 'com.nurnote.app' },
+    { ...trial, versionCode: -1 }, { ...trial, version: '2.0.3-beta' }]) {
+    assert.throws(() => parseTrialRelease(input));
+  }
 });

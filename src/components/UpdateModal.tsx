@@ -1,6 +1,6 @@
 import React from 'react';
 import { ArrowUpCircle, ExternalLink, X } from 'lucide-react';
-import type { ReleaseCheckInfo } from '../utils/appUpdate';
+import { isTrial, type ReleaseCheckInfo } from '../utils/appUpdate';
 import { openExternalReleaseUrl } from '../utils/nativeBridge';
 
 interface UpdateModalProps {
@@ -38,7 +38,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
                 id="update-modal-title"
                 className="text-base font-bold text-slate-900 dark:text-slate-50"
               >
-                发现新版本 {release.tagName}
+                {isTrial ? '试学版有更新' : '发现新版本'} {release.tagName}
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 font-mono-num">
                 当前 v{currentVersion.replace(/^v/i, '')} → 最新 v{release.latestVersion}
@@ -58,22 +58,24 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
         <div className="rounded-2xl bg-slate-50 dark:bg-[#0E161A] border border-slate-200/70 dark:border-slate-800 p-4 space-y-1.5">
           <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">更新说明</p>
           <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line max-h-44 overflow-y-auto">
-            {release.releaseNotes || '包含体验修复与稳定性提升，推荐升级至最新正式版。'}
+            {release.releaseNotes || '建议更新到最新版本。'}
           </p>
         </div>
 
         <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-          点击下方按钮将打开官方 GitHub Release 页面供你手动下载安装包；下载完成后在系统通知栏或文件管理中点击覆盖安装即可，不会静默下载安装。
+          {isTrial
+            ? '请向提供试学版的人获取新版安装包。建议先导出学习备份，再直接覆盖安装。请勿卸载旧版或改装公开版。'
+            : '打开官方 GitHub Release 页面后可手动下载安装包。应用不会自动安装。'}
         </p>
 
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 pt-1">
           <button
             type="button"
-            onClick={handleDownload}
+            onClick={isTrial ? onClose : handleDownload}
             className="flex-1 min-h-[44px] px-4 py-2 rounded-xl bg-[#0E746D] text-white text-sm font-semibold hover:bg-[#0B5E58] inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
           >
-            <span>前往官方页面下载</span>
-            <ExternalLink className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>{isTrial ? '知道了' : '前往官方页面下载'}</span>
+            {!isTrial && <ExternalLink className="w-4 h-4 shrink-0" aria-hidden="true" />}
           </button>
           <button
             type="button"

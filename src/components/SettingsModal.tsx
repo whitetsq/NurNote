@@ -23,6 +23,8 @@ import type {
 import type { ExternalKnowledgeStore } from '../types/study';
 import { apiFetch } from '../utils/apiClient';
 import {
+  checkRelease,
+  isTrial,
   clearSkippedApkVersion,
   compareVersions,
   type ReleaseCheckInfo,
@@ -327,26 +329,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setUpdateMsg(null);
     setCheckingUpdate(true);
     try {
-      const res = await apiFetch('/api/app/latest-release');
-      const data = (await res.json()) as ReleaseCheckInfo & { error?: string };
-      if (!res.ok || !data.ok || !data.latestVersion) {
-        setUpdateMsg({
-          type: 'err',
-          text: data.error || '暂时无法连接到更新服务，请稍后再试。',
-        });
-        return;
-      }
+      const data = await checkRelease();
       if (compareVersions(currentVersion, data.latestVersion) === 1) {
         clearSkippedApkVersion();
         onFoundUpdate?.(data);
       } else {
         setUpdateMsg({
           type: 'ok',
-          text: `当前已是最新正式版（v${currentVersion.replace(/^v/i, '')}）。`,
+          text: `当前已是最新${isTrial ? '试学版' : '正式版'}（v${currentVersion.replace(/^v/i, '')}）。`,
         });
       }
     } catch {
-      setUpdateMsg({ type: 'err', text: '网络不可用，无法检查更新。' });
+      setUpdateMsg({ type: 'err', text: '暂时无法核对版本，请检查网络后重试。' });
     } finally {
       setCheckingUpdate(false);
     }
@@ -657,7 +651,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* Version & Manual Release Update Check */}
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <span className="text-xs text-slate-500 dark:text-slate-400">
-              当前版本 <strong className="font-mono-num text-slate-800 dark:text-slate-200">v{currentVersion.replace(/^v/i, '')}</strong>
+              {isTrial ? '试学版' : '当前版本'} <strong className="font-mono-num text-slate-800 dark:text-slate-200">v{currentVersion.replace(/^v/i, '')}</strong>
             </span>
             <button
               type="button"

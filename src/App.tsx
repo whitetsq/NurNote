@@ -26,6 +26,8 @@ import { useStudyStore } from './hooks/useStudyStore';
 import type { MicroSessionMinutes, NursingSubject } from './types/study';
 import { apiFetch } from './utils/apiClient';
 import {
+  checkRelease,
+  isTrial,
   getSkippedApkVersion,
   setSkippedApkVersion,
   shouldPromptApkUpdate,
@@ -78,6 +80,7 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [settingsOpenAdvanced, setSettingsOpenAdvanced] = useState(false);
   const [showPermissionGuide, setShowPermissionGuide] = useState(false);
+  const [updateNotice, setUpdateNotice] = useState<ReleaseCheckInfo | null>(null);
   const [availableUpdate, setAvailableUpdate] = useState<ReleaseCheckInfo | null>(null);
   const [authStatus, setAuthStatus] = useState<AuthStatusPayload | null>(null);
   const [pendingSessionInterrupt, setPendingSessionInterrupt] = useState<{
@@ -113,43 +116,27 @@ export default function App() {
     };
   }, []);
 
-  // Once-per-launch async official GitHub Release check for Android APK (never blocks startup)
+  // Only check after local study data is usable. Never interrupt a review.
   useEffect(() => {
-    if (import.meta.env.MODE === 'private' || hasCheckedReleaseThisLaunch) return;
-    hasCheckedReleaseThisLaunch = true;
-    if (!isNativeAndroidApp()) return;
-
-    let active = true;
+    if (!store.storageHydrated || !isNativeAndroidApp() || hasCheckedReleaseThisLaunch) return;
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 5000);
-
-    apiFetch('/api/app/latest-release', { signal: controller.signal })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: ReleaseCheckInfo | null) => {
-        if (!active || !data?.ok || !data.latestVersion) return;
-        const shouldShow = shouldPromptApkUpdate({
-          isNativeApk: true,
-          currentVersion,
-          latestVersion: data.latestVersion,
+    const check = () => {
+      if (!navigator.onLine || hasCheckedReleaseThisLaunch) return;
+      hasCheckedReleaseThisLaunch = true;
+      void checkRelease(controller.signal).then(data => {
+        if (!controller.signal.aborted && shouldPromptApkUpdate({
+          isNativeApk: true, currentVersion, latestVersion: data.latestVersion,
           skippedVersion: getSkippedApkVersion(),
-        });
-        if (shouldShow) {
-          setAvailableUpdate(data);
-        }
-      })
-      .catch(() => {
-        // Network error or timeout — fail silently so startup is never blocked
-      })
-      .finally(() => {
-        window.clearTimeout(timer);
-      });
-
+        })) setUpdateNotice(data);
+      }).catch(() => { /* Offline learning remains available. */ });
+    };
+    window.addEventListener('online', check);
+    check();
     return () => {
-      active = false;
-      window.clearTimeout(timer);
+      window.removeEventListener('online', check);
       controller.abort();
     };
-  }, [currentVersion]);
+  }, [currentVersion, store.storageHydrated]);
 
   const dueCount = getDueCards(store.cards).filter(c => c.fsrs.reps || c.externalMeta?.needsRelearn).length;
   const hasChapterKnowledge = Object.keys(store.externalKnowledge.facts).length > 0;
@@ -570,6 +557,17 @@ export default function App() {
               </div>
             )}
 
+            {updateNotice && activeTab === 'today' && (
+              <div role="status" className="mb-3 flex items-center justify-between gap-2 rounded-xl bg-teal-50 px-3 text-sm text-teal-900">
+                <button className="min-h-11 flex-1 text-left" onClick={() => {
+                  setAvailableUpdate(updateNotice);
+                  setUpdateNotice(null);
+                }}>
+                  {isTrial ? '试学版' : '护小记'} {updateNotice.tagName} 可更新 · 查看详情
+                </button>
+                <button aria-label="稍后查看更新" className="min-h-11 min-w-11" onClick={() => setUpdateNotice(null)}>稍后</button>
+              </div>
+            )}
             {activeTab === 'today' && (
               <TodayView
                 profile={store.profile}
@@ -725,6 +723,7 @@ export default function App() {
           }}
           onFoundUpdate={(release) => {
             setShowSettings(false);
+            setUpdateNotice(null);
             setAvailableUpdate(release);
           }}
         />

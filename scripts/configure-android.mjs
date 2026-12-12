@@ -34,15 +34,15 @@ if (fs.existsSync(manifestPath)) {
     );
   }
 
-  // Ensure minimal on-demand permissions only: CAMERA (optional hardware) + POST_NOTIFICATIONS (Android 13+)
-  // Deliberately omit READ_EXTERNAL_STORAGE / WRITE_EXTERNAL_STORAGE / READ_MEDIA_* because
-  // Android Photo Picker and system file chooser require zero storage permissions.
+  // Capacitor delegates capture to ACTION_IMAGE_CAPTURE. Remove our old permission
+  // even when reusing an existing Gradle project. resolveActivity needs visibility.
+  manifest = manifest.replace(/\s*<uses-permission\s+android:name="android\.permission\.CAMERA"\s*\/>/g, '');
   const additions = [];
+  if (!manifest.includes('android.media.action.IMAGE_CAPTURE')) {
+    additions.push('    <queries><intent><action android:name="android.media.action.IMAGE_CAPTURE" /></intent></queries>');
+  }
   if (!manifest.includes('android.hardware.camera')) {
     additions.push('    <uses-feature android:name="android.hardware.camera" android:required="false" />');
-  }
-  if (!manifest.includes('android.permission.CAMERA')) {
-    additions.push('    <uses-permission android:name="android.permission.CAMERA" />');
   }
   if (!manifest.includes('android.permission.POST_NOTIFICATIONS')) {
     additions.push('    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />');

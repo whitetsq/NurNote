@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { readTrialPack } from './private-pack';
 
@@ -10,10 +11,14 @@ const out = path.resolve('release-output');
 const project = path.join(out, 'trial');
 const windows = process.platform === 'win32';
 // App revisions advance independently of knowledge releases.
-process.env.RUN_NUM ??= '4';
-process.env.APP_VERSION ??= '2.0.1';
-if (!/^[1-9]\d{0,8}$/.test(process.env.RUN_NUM)) throw new Error('Invalid version code');
-process.env.VITE_APP_VERSION = process.env.APP_VERSION;
+const release = JSON.parse(fs.readFileSync('updates/trial.json', 'utf8'));
+if (release.applicationId !== 'com.nurnote.app.trial' || !Number.isSafeInteger(release.versionCode) ||
+    release.versionCode < 5 || !/^\d+\.\d+\.\d+$/.test(release.version)) throw new Error('Invalid trial release');
+process.env.RUN_NUM = String(release.versionCode);
+process.env.APP_VERSION = process.env.VITE_APP_VERSION = release.version;
+const expectedSigner = 'd97ae122424db675d6088c9a12fc60f1d8e429e21dd4c80113b99d654304767c';
+const key = path.join(os.homedir(), '.android', 'debug.keystore');
+if (!fs.existsSync(key)) throw new Error('Missing original trial key. Do not generate a replacement.');
 const { report } = readTrialPack();
 const run = (args: string[], cwd = root) => execFileSync(process.execPath, args, { cwd, stdio: 'inherit' });
 run(['--import', 'tsx', 'scripts/accept-private.ts']);
@@ -42,11 +47,25 @@ const manifest = path.join(android, 'app/src/main/AndroidManifest.xml');
 fs.writeFileSync(manifest, fs.readFileSync(manifest, 'utf8')
   .replace('android:allowBackup="true"', 'android:allowBackup="false"'));
 execFileSync(windows ? 'cmd.exe' : './gradlew',
-  windows ? ['/d', '/c', 'gradlew.bat assembleDebug'] : ['assembleDebug'],
+  windows ? ['/d', '/c', 'gradlew.bat assembleRelease'] : ['assembleRelease'],
   { cwd: android, stdio: 'inherit' });
-const apk = path.join(android, 'app/build/outputs/apk/debug/app-debug.apk');
-const signer = path.join(process.env.ANDROID_HOME!, 'build-tools/35.0.0/lib/apksigner.jar');
+// Keep v3/v4's signing identity for in-place updates, without a debuggable build.
+const unsigned = path.join(android, 'app/build/outputs/apk/release/app-release-unsigned.apk');
+const apk = path.join(android, 'app/build/outputs/apk/release/trial.apk');
+const tools = path.join(process.env.ANDROID_HOME!, 'build-tools/35.0.0');
+const signer = path.join(tools, 'lib/apksigner.jar');
+const permissions = execFileSync(path.join(tools, windows ? 'aapt.exe' : 'aapt'),
+  ['dump', 'permissions', unsigned], { encoding: 'utf8' });
+if (/android\.permission\.(CAMERA|READ_MEDIA_\w+|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|RECORD_AUDIO|REQUEST_INSTALL_PACKAGES)/.test(permissions)) {
+  throw new Error('Unexpected Android permissions in trial build');
+}
+execFileSync('java', ['-jar', signer, 'sign', '--ks', key, '--ks-key-alias', 'androiddebugkey',
+  '--out', apk, unsigned], { input: 'android\n' });
 const signature = execFileSync('java', ['-jar', signer, 'verify', '--verbose', '--print-certs', apk], {encoding:'utf8'});
+if (!signature.includes('Signer #1 certificate SHA-256 digest: ' + expectedSigner) ||
+    !signature.includes('Verified using v2 scheme (APK Signature Scheme v2): true')) {
+  throw new Error('APK is not signed with the pinned v4 trial certificate');
+}
 const listing = execFileSync('jar', ['tf', apk], { encoding: 'utf8' });
 const chunk = listing.split(/\r?\n/).find(name => name.startsWith('assets/public/assets/') &&
   name.includes('nurnote-bundled-knowledge') && name.endsWith('.js'));
@@ -63,8 +82,8 @@ try {
   fs.rmSync(checkDir, {recursive: true});
 }
 const sha256 = createHash('sha256').update(fs.readFileSync(apk)).digest('hex');
-const name = 'NurNote-preview2-v' + process.env.RUN_NUM + '-debug.apk';
+const name = 'NurNote-preview2-v' + process.env.RUN_NUM + '-trial.apk';
 fs.copyFileSync(apk, path.join(out, name));
 fs.writeFileSync(path.join(out, name + '.sha256'), sha256 + '  ' + name + '\n');
-fs.writeFileSync(path.join(out, name + '.json'), JSON.stringify({ ...report, name, versionCode: process.env.RUN_NUM, versionName: process.env.APP_VERSION, sha256, signature }, null, 2));
+fs.writeFileSync(path.join(out, name + '.json'), JSON.stringify({ ...report, name, versionCode: process.env.RUN_NUM, versionName: process.env.APP_VERSION, sha256, signature, permissions }, null, 2));
 console.log(signature, sha256);

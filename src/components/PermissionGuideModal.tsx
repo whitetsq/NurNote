@@ -29,8 +29,8 @@ interface PermissionGuideModalProps {
 const PERMISSION_ITEMS = [
   {
     icon: Camera,
-    title: '相机权限',
-    usage: '仅在你点击「拍照」拍摄护理题目、讲义或错题照片时向系统申请。',
+    title: '拍照识题',
+    usage: '仅在点击「拍照识题」后打开系统相机或选择器。安卓安装版无需向护小记授予相机权限。',
   },
   {
     icon: FolderOpen,
@@ -40,7 +40,7 @@ const PERMISSION_ITEMS = [
   {
     icon: Bell,
     title: '通知权限（可选）',
-    usage: '用于每日复习提醒与学习计划通知。仅在你主动开启提醒时申请，不开启完全不影响正常刷卡与拍题。',
+    usage: '仅在设置中点击「允许通知」时申请。应用内版本提示不需要通知授权，目前不会发送定时提醒。',
   },
 ];
 

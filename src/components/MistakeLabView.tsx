@@ -153,7 +153,7 @@ export const MistakeLabView: React.FC<MistakeLabViewProps> = ({
           拍题拆解
         </h1>
         <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-          不管做对做错，拍照或贴题干直接看答案、记口诀，按需展开四科串联
+          点击拍照才会打开相机，也可选图或粘贴题干。请勿拍摄患者或病历。
         </p>
       </div>
 
@@ -188,7 +188,7 @@ export const MistakeLabView: React.FC<MistakeLabViewProps> = ({
                   <div className="relative rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900">
                     <img
                       src={imagePreview}
-                      alt="已上传的题目照片预览"
+                      alt="所选题目照片预览"
                       className="w-full max-h-48 object-contain"
                     />
                     <button
