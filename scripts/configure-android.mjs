@@ -225,7 +225,56 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    // The system picker grants access only to the document selected by the user.
+    private String pendingJson;
+    private final androidx.activity.result.ActivityResultLauncher<String> createJson =
+        registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json"),
+            uri -> {
+                final String json = pendingJson;
+                if (json == null) return;
+                if (uri == null) {
+                    finishJsonSave("cancelled");
+                    return;
+                }
+                new Thread(() -> {
+                    try (java.io.OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                        if (out == null) throw new java.io.IOException();
+                        java.io.Writer writer = new java.io.OutputStreamWriter(out, java.nio.charset.StandardCharsets.UTF_8);
+                        writer.write(json);
+                        writer.flush();
+                    } catch (Exception e) {
+                        runOnUiThread(() -> finishJsonSave("failed"));
+                        return;
+                    }
+                    runOnUiThread(() -> finishJsonSave("saved"));
+                }).start();
+            });
+
+    private void finishJsonSave(String result) {
+        pendingJson = null;
+        if (isDestroyed() || getBridge() == null || getBridge().getWebView() == null) return;
+        getBridge().getWebView().evaluateJavascript(
+            "window.dispatchEvent(new CustomEvent('nurnote:json-save',{detail:'" + result + "'}));", null);
+    }
+
     private class NurNoteNativeBridge {
+        @JavascriptInterface
+        public void saveJson(String filename, String json) {
+            runOnUiThread(() -> {
+                if (pendingJson != null) return;
+                if (filename == null || !filename.matches("nurnote-[A-Za-z0-9_-]+[.]json") || json == null) {
+                    finishJsonSave("failed");
+                    return;
+                }
+                pendingJson = json;
+                try {
+                    createJson.launch(filename);
+                } catch (Exception e) {
+                    finishJsonSave("failed");
+                }
+            });
+        }
+
         @JavascriptInterface
         public String getInsetsJson() {
             return latestInsetsJson;

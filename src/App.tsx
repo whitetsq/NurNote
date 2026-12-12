@@ -1,3 +1,4 @@
+import { getTodayDateKey } from './utils/studyStats';
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
@@ -38,6 +39,7 @@ import { getDueCards } from './utils/fsrsEngine';
 import {
   getCurrentAppVersion,
   initNativeSafeArea,
+  saveJsonDocument,
   isNativeAndroidApp,
   syncSystemBarsTheme,
 } from './utils/nativeBridge';
@@ -304,15 +306,16 @@ export default function App() {
         !session.completedIds.includes(id)) handleNavigateTab('today');
   };
 
-  const handleDownloadCorruptBackup = () => {
+  const [recoveryMessage, setRecoveryMessage] = useState('');
+  const [resetPending, setResetPending] = useState(false);
+  const handleDownloadCorruptBackup = async () => {
     if (!store.corruptBackupRaw) return;
-    const blob = new Blob([store.corruptBackupRaw], { type: 'application/json;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `nurnote-corrupt-raw-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    try {
+      setRecoveryMessage(await saveJsonDocument(store.corruptBackupRaw,
+        `nurnote-corrupt-raw-${getTodayDateKey()}.json`));
+    } catch {
+      setRecoveryMessage('保存失败，请重试。原始数据仍保留在本机。');
+    }
   };
 
   const handleNavigatePractice = (subTab: PracticeSubTab) => {
@@ -505,7 +508,7 @@ export default function App() {
                 <div className="flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
                   <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
                   <span>
-                    检测到原有本地学习数据格式异常，已暂存原始数据并暂停自动覆盖写入。建议先导出原始文件，或导入之前的正常备份。
+                    检测到原有本地学习数据格式异常，已暂存原始数据并暂停自动覆盖写入。建议先导出原始文件，或导入之前的正常备份。{recoveryMessage}
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -518,11 +521,18 @@ export default function App() {
                   </button>
                   <button
                     type="button"
-                    onClick={store.confirmResetCorruptStorage}
+                    onClick={() => {
+                      if (!resetPending) return setResetPending(true);
+                      setResetPending(false);
+                      void store.confirmResetCorruptStorage();
+                    }}
                     className="min-h-[36px] px-3 rounded-lg border border-amber-400 dark:border-amber-700 text-amber-900 dark:text-amber-200 text-xs font-medium hover:bg-amber-100 dark:hover:bg-amber-900/40 whitespace-nowrap"
                   >
-                    确认重置并恢复写入
+                    {resetPending ? '确认放弃损坏数据并重置' : '重置并恢复写入'}
                   </button>
+                  {resetPending && (
+                    <button type="button" className="min-h-[40px] px-3 text-xs" onClick={() => setResetPending(false)}>取消重置</button>
+                  )}
                 </div>
               </div>
             )}

@@ -102,9 +102,11 @@ export const TodayView: React.FC<TodayViewProps> = ({
   const lookup = cards.find(c => c.id === lookupId && !c.suspended && !isFlashcardRevoked(c));
   const [selectedDiscipline, setSelectedDiscipline] = useState<string>('');
 
-  const [now, refreshTime] = useState(() => new Date());
+  const [tick, refreshTime] = useState(0);
+  // Imports and recovery can add cards with due times newer than the last timer tick.
+  const now = useMemo(() => new Date(), [cards, tick]);
   React.useEffect(() => {
-    const refresh = () => refreshTime(new Date());
+    const refresh = () => refreshTime(value => value + 1);
     const interval = window.setInterval(refresh, 30000);
     document.addEventListener('visibilitychange', refresh);
     return () => {

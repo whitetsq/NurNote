@@ -1,6 +1,6 @@
 {
   "applicationId": "com.nurnote.app.trial",
-  "version": "2.0.3",
-  "versionCode": 6,
-  "notes": "支持常用简称速查，新增受邀账号专用的试学版更新入口。"
+  "version": "2.0.4",
+  "versionCode": 7,
+  "notes": "备份可选择保存位置，恢复前先预览并确认。旧备份会同步当前内置知识库。"
 }

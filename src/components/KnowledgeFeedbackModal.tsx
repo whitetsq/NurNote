@@ -1,3 +1,5 @@
+import { getTodayDateKey } from '../utils/studyStats';
+import { saveJsonDocument } from '../utils/nativeBridge';
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -35,18 +37,6 @@ interface KnowledgeFeedbackModalProps {
   }) => FeedbackSubmitResult;
   onExportFeedbackJson: (cardIdFilter?: string) => string;
   onClose: () => void;
-}
-
-export function triggerJsonDownload(jsonText: string, filename: string): void {
-  const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
 }
 
 export const KnowledgeFeedbackModal: React.FC<KnowledgeFeedbackModalProps> = ({
@@ -111,14 +101,17 @@ export const KnowledgeFeedbackModal: React.FC<KnowledgeFeedbackModalProps> = ({
 
   const upstreamCardId = getExternalUpstreamCardId(card);
 
-  const handleExport = (onlyThisCard: boolean) => {
+  const handleExport = async (onlyThisCard: boolean) => {
     const json = onExportFeedbackJson(onlyThisCard ? upstreamCardId : undefined);
-    const today = new Date().toISOString().slice(0, 10);
+    const today = getTodayDateKey();
     const name = onlyThisCard
       ? `nurnote-feedback-${upstreamCardId.replace(/[^a-zA-Z0-9_-]/g, '_')}-${today}.json`
       : `nurnote-feedback-all-${today}.json`;
-    triggerJsonDownload(json, name);
-    setExportMsg(`已导出结构化反馈文件 ${name}`);
+    try {
+      setExportMsg(await saveJsonDocument(json, name));
+    } catch {
+      setExportMsg('反馈保存失败，请重试。');
+    }
   };
 
   const meta = card.externalMeta;
@@ -223,12 +216,6 @@ export const KnowledgeFeedbackModal: React.FC<KnowledgeFeedbackModalProps> = ({
                 <span>仅导出此卡反馈</span>
               </button>
             </div>
-
-            {exportMsg && (
-              <p role="status" className="text-xs font-medium text-[#0E746D] dark:text-[#5EEAD4]">
-                {exportMsg}
-              </p>
-            )}
 
             <div className="flex items-center justify-end gap-2 pt-1">
               <button
@@ -370,6 +357,12 @@ export const KnowledgeFeedbackModal: React.FC<KnowledgeFeedbackModalProps> = ({
               </div>
             </div>
           </form>
+        )}
+
+        {exportMsg && (
+          <p role="status" className="text-xs font-medium text-[#0E746D] dark:text-[#5EEAD4]">
+            {exportMsg}
+          </p>
         )}
 
         {/* Existing Feedback History for This Card */}

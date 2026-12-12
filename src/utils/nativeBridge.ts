@@ -6,6 +6,7 @@ export interface SafeAreaInsets {
 }
 
 interface NurNoteNativeInterface {
+  saveJson?: (filename: string, json: string) => void;
   getInsetsJson?: () => string;
   setDarkTheme?: (isDark: boolean) => void;
   getAppVersion?: () => string;
@@ -211,5 +212,46 @@ export async function requestNotificationPermissionOnDemand(): Promise<Notificat
     return result === 'granted' ? 'granted' : result === 'denied' ? 'denied' : 'prompt';
   } catch {
     return 'denied';
+  }
+}
+
+let savingJson = false;
+
+export async function saveJsonDocument(json: string, filename: string): Promise<string> {
+  const bridge = getWin()?.NurNoteNative;
+  if (isNativeAndroidApp()) {
+    if (!bridge?.saveJson || savingJson) throw new Error('文件保存暂不可用');
+    savingJson = true;
+    try {
+      return await new Promise<string>((resolve, reject) => {
+        const done = (event: Event) => {
+          const status = (event as CustomEvent).detail;
+          if (status === 'saved') resolve('文件已保存到所选位置。');
+          else if (status === 'cancelled') resolve('已取消保存。');
+          else reject(new Error('保存失败'));
+        };
+        window.addEventListener('nurnote:json-save', done, { once: true });
+        try {
+          bridge.saveJson!(filename, json);
+        } catch (error) {
+          window.removeEventListener('nurnote:json-save', done);
+          reject(error);
+        }
+      });
+    } finally {
+      savingJson = false;
+    }
+  }
+  const url = URL.createObjectURL(new Blob([json], { type: 'application/json;charset=utf-8' }));
+  const link = document.createElement('a');
+  try {
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    return '已请求下载，请在浏览器下载记录中确认。';
+  } finally {
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 30000);
   }
 }

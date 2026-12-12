@@ -271,19 +271,49 @@ export function useStudyStore() {
     setStorageError(null);
   }, []);
 
-  const confirmResetCorruptStorage = useCallback(() => {
-    void (async () => {
-      await storageAdapter.clearCorruptBackupAsync();
-      const writeRes = await storageAdapter.saveRawAsync(JSON.stringify(latestStateRef.current));
-      setStorageUsage(writeRes.usage);
+  const commitRecovery = useCallback(
+    async (migrated: PersistedState): Promise<BackupImportResult> => {
+      // Restore through the same knowledge upgrade path as cold start, before any write.
+      const boot = applyBundledKnowledgePackage(migrated, await loadBundledKnowledgeRaw(), new Date());
+      if (boot.status === 'error') {
+        return { ok: false, error: boot.error || '备份与当前知识库不兼容，本机数据未改动。' };
+      }
+      const restored = boot.nextState;
+      const writeRes = await storageAdapter.saveRawAsync(JSON.stringify(restored));
       if (!writeRes.ok) {
         setStorageError(writeRes.error);
-      } else {
-        setStorageError(null);
+        return {
+          ok: false,
+          error: writeRes.error,
+        };
       }
+
+      await storageAdapter.clearCorruptBackupAsync();
+      setStorageUsage(writeRes.usage);
+      setStorageError(null);
+      setBundledKnowledgeStatus(boot.status);
       setCorruptBackupRaw(null);
-    })();
-  }, [storageAdapter]);
+      lastCommittedStateRef.current = restored;
+      latestStateRef.current = restored;
+      setState(restored);
+
+      return {
+        ok: true,
+        cardCount: restored.cards.length,
+        mistakeCount: restored.mistakes.length,
+      };
+    },
+    [storageAdapter]
+  );
+
+  const confirmResetCorruptStorage = useCallback(async () => {
+    try {
+      const result = await commitRecovery(latestStateRef.current);
+      if (!result.ok) setStorageError(result.error);
+    } catch {
+      setStorageError('重置失败，请检查存储空间和知识库。');
+    }
+  }, [commitRecovery]);
 
   const setShiftMode = useCallback((shiftMode: ShiftMode) => {
     setState((prev) => ({
@@ -1035,30 +1065,9 @@ export function useStudyStore() {
         defaults
       );
 
-      const writeRes = await storageAdapter.saveRawAsync(JSON.stringify(migrated));
-      if (!writeRes.ok) {
-        setStorageError(writeRes.error);
-        return {
-          ok: false,
-          error: writeRes.error,
-        };
-      }
-
-      await storageAdapter.clearCorruptBackupAsync();
-      setStorageUsage(writeRes.usage);
-      setStorageError(null);
-      setCorruptBackupRaw(null);
-      lastCommittedStateRef.current = migrated;
-      latestStateRef.current = migrated;
-      setState(migrated);
-
-      return {
-        ok: true,
-        cardCount: migrated.cards.length,
-        mistakeCount: migrated.mistakes.length,
-      };
+      return commitRecovery(migrated);
     },
-    [storageAdapter]
+    [commitRecovery]
   );
 
   return {

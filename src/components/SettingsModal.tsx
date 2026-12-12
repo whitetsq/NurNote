@@ -1,3 +1,5 @@
+import { getTodayDateKey } from '../utils/studyStats';
+import { StudyBackupSchema } from '../schemas/aiSchemas';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
@@ -38,6 +40,7 @@ import {
 } from '../utils/studyStorage';
 import {
   getNotificationPermissionStatus,
+  saveJsonDocument,
   requestNotificationPermissionOnDemand,
   type NotificationPermStatus,
 } from '../utils/nativeBridge';
@@ -199,45 +202,64 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
-  const handleDownloadBackup = () => {
+  const [pendingRestore, setPendingRestore] = useState<{
+    raw: string; date: string; cards: number; mistakes: number; starred: number;
+  } | null>(null);
+  const [backupBusy, setBackupBusy] = useState(false);
+
+  const handleDownloadBackup = async () => {
     setBackupMsg(null);
+    setBackupBusy(true);
     try {
-      const jsonText = onExportBackup();
-      const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const today = new Date().toISOString().slice(0, 10);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `nurnote-backup-${today}.json`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      setBackupMsg({ type: 'ok', text: `已导出学习备份文件 nurnote-backup-${today}.json。` });
+      const name = `nurnote-backup-${getTodayDateKey()}.json`;
+      setBackupMsg({ type: 'ok', text: await saveJsonDocument(onExportBackup(), name) });
     } catch {
-      setBackupMsg({ type: 'err', text: '导出失败，请重试。' });
+      setBackupMsg({ type: 'err', text: '导出失败，请检查可用空间后重试。' });
+    } finally {
+      setBackupBusy(false);
     }
   };
 
-  const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
+    e.target.value = '';
+    if (!file || backupBusy) return;
+    setPendingRestore(null);
     setBackupMsg(null);
-    const reader = new FileReader();
-    reader.onload = async () => {
-      const text = typeof reader.result === 'string' ? reader.result : '';
-      const result = await onImportBackup(text);
+    setBackupBusy(true);
+    try {
+      const raw = await file.text();
+      const backup = StudyBackupSchema.parse(JSON.parse(raw));
+      const date = new Date(backup.exportedAt);
+      setPendingRestore({
+        raw, date: Number.isFinite(date.getTime()) ? date.toLocaleString('zh-CN') : '时间未知',
+        cards: backup.data.cards.length, mistakes: backup.data.mistakes.length,
+        starred: backup.data.cards.filter(card => card.starred).length,
+      });
+    } catch {
+      setBackupMsg({ type: 'err', text: '无法读取有效的学习备份，请选择导出的 JSON 文件。本机数据未改动。' });
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  const confirmRestore = async () => {
+    if (!pendingRestore || backupBusy) return;
+    setBackupBusy(true);
+    setBackupMsg(null);
+    try {
+      const result = await onImportBackup(pendingRestore.raw);
       if (result.ok) {
-        setBackupMsg({
-          type: 'ok',
-          text: `已恢复 ${result.cardCount} 张闪卡与 ${result.mistakeCount} 条拍题记录。`,
-        });
+        setPendingRestore(null);
+        setBackupMsg({ type: 'ok', text: `已恢复 ${result.cardCount} 张闪卡与 ${result.mistakeCount} 条拍题记录。` });
       } else {
         setBackupMsg({ type: 'err', text: result.error });
       }
-      if (fileInputRef.current) fileInputRef.current.value = '';
-    };
-    reader.readAsText(file);
+    } catch {
+      setBackupMsg({ type: 'err', text: '恢复未完成，请检查备份和可用空间。' });
+    } finally {
+      setBackupBusy(false);
+    }
   };
 
   const controlledPackUrl = getControlledKnowledgePackUrl();
@@ -295,24 +317,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
-  const handleDownloadFeedbackInSettings = () => {
+  const handleDownloadFeedbackInSettings = async () => {
     if (!onExportFeedbackJson) return;
     setExtMsg(null);
-    const jsonText = onExportFeedbackJson();
-    const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const today = new Date().toISOString().slice(0, 10);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `nurnote-feedback-${today}.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    setExtMsg({
-      type: 'ok',
-      text: `已导出结构化反馈文件 nurnote-feedback-${today}.json。`,
-    });
+    try {
+      const name = `nurnote-feedback-${getTodayDateKey()}.json`;
+      setExtMsg({ type: 'ok', text: await saveJsonDocument(onExportFeedbackJson(), name) });
+    } catch {
+      setExtMsg({ type: 'err', text: '反馈保存失败，请重试。' });
+    }
   };
 
   const handleEnableNotification = async () => {
@@ -509,7 +522,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               学习记录备份与本地容量
             </h3>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-              所有闪卡 FSRS 复习进度与拍题本默认保存在本机。换手机、卸载重装或清缓存前，建议导出 JSON 备份文件妥善保管。
+              所有闪卡 FSRS 复习进度与拍题本默认保存在本机。换手机、卸载重装或清缓存前，请先导出 JSON 备份。文件未加密，含学习内容和个人记录，请勿公开分享。
             </p>
           </div>
 
@@ -566,6 +579,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <button
               type="button"
+              disabled={backupBusy}
               onClick={handleDownloadBackup}
               className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0E746D] text-white text-xs font-semibold hover:bg-[#0B5E58] inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
             >
@@ -575,6 +589,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             <button
               type="button"
+              disabled={backupBusy}
               onClick={() => fileInputRef.current?.click()}
               className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
             >
@@ -582,6 +597,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <span>导入备份恢复</span>
             </button>
           </div>
+
+          {pendingRestore && (
+            <div role="region" aria-label="恢复预览" className="rounded-2xl p-4 space-y-2 bg-amber-50 text-amber-950 dark:bg-amber-950 dark:text-amber-100 text-sm">
+              <p className="font-semibold">备份时间 · {pendingRestore.date}</p>
+              <p>{pendingRestore.cards} 张闪卡 · {pendingRestore.starred} 张收藏 · {pendingRestore.mistakes} 条拍题记录</p>
+              <p>恢复会替换本机学习进度、收藏和设置。建议先导出当前备份。</p>
+              <div className="flex gap-2">
+                <button type="button" disabled={backupBusy} className="flex-1 min-h-[44px] rounded-xl border border-current"
+                  onClick={() => setPendingRestore(null)}>取消恢复</button>
+                <button type="button" disabled={backupBusy} className="flex-1 min-h-[44px] rounded-xl bg-amber-800 text-white"
+                  onClick={confirmRestore}>确认覆盖恢复</button>
+              </div>
+            </div>
+          )}
 
           {backupMsg && (
             <p
