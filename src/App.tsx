@@ -65,7 +65,9 @@ export default function App() {
   const [cardCandidateIdHint, setCardCandidateIdHint] = useState<string>('');
   const [cardSearchHint, setCardSearchHint] = useState('');
   const [memoryNavNonce, setMemoryNavNonce] = useState(0);
-  const [knowledgeModeHint, setKnowledgeModeHint] = useState<'dictionary' | 'external'>('dictionary');
+  const [knowledgeModeHint, setKnowledgeModeHint] = useState<'dictionary' | 'external' | null>(null);
+  const [knowledgeSectionHint, setKnowledgeSectionHint] = useState<string | null>(null);
+  const [knowledgeChapterHint, setKnowledgeChapterHint] = useState<string | null>(null);
   const [knowledgeCandidateHint, setKnowledgeCandidateHint] = useState<string | null>(null);
   const [knowledgeQueryHint, setKnowledgeQueryHint] = useState('');
   const [knowledgeEntryHint, setKnowledgeEntryHint] = useState<string | null>(null);
@@ -74,6 +76,7 @@ export default function App() {
   const [practiceSubTab, setPracticeSubTab] = useState<PracticeSubTab>('mistakes');
   const [showAudioDrawer, setShowAudioDrawer] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [settingsOpenAdvanced, setSettingsOpenAdvanced] = useState(false);
   const [showPermissionGuide, setShowPermissionGuide] = useState(() => !hasSeenPermissionGuide());
   const [isFirstRunGuide, setIsFirstRunGuide] = useState(() => !hasSeenPermissionGuide());
   const [availableUpdate, setAvailableUpdate] = useState<ReleaseCheckInfo | null>(null);
@@ -150,11 +153,22 @@ export default function App() {
   }, [currentVersion]);
 
   const dueCount = getDueCards(store.cards).length;
+  const hasChapterKnowledge = Object.keys(store.externalKnowledge.facts).length > 0;
+  const resolvedKnowledgeMode: 'dictionary' | 'external' =
+    knowledgeModeHint ?? (hasChapterKnowledge ? 'external' : 'dictionary');
   const needsInviteUnlock = Boolean(authStatus?.authEnabled && !authStatus.authenticated);
+
+  const openSettingsModal = (expandAdvanced = false) => {
+    setSettingsOpenAdvanced(expandAdvanced);
+    setShowSettings(true);
+  };
 
   const handleNavigateTab = (tab: AppTab) => {
     if (tab === 'knowledge') {
       setKnowledgeStarredHint(false);
+      if (knowledgeModeHint === null && hasChapterKnowledge) {
+        setKnowledgeModeHint('external');
+      }
     }
     setActiveTab(tab);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -163,6 +177,8 @@ export default function App() {
   const handleOpenKnowledgeEntry = (entryId: string) => {
     store.recordLastStudiedEntry(entryId);
     setKnowledgeModeHint('dictionary');
+    setKnowledgeSectionHint(null);
+    setKnowledgeChapterHint(null);
     setKnowledgeCandidateHint(null);
     setKnowledgeEntryHint(entryId);
     setKnowledgeQueryHint('');
@@ -172,9 +188,15 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleOpenExternalKnowledge = (candidateId?: string) => {
+  const handleOpenChapterLibrary = (options?: {
+    section?: string;
+    chapter?: string;
+    candidateId?: string;
+  }) => {
     setKnowledgeModeHint('external');
-    setKnowledgeCandidateHint(candidateId ?? null);
+    setKnowledgeSectionHint(options?.section ?? null);
+    setKnowledgeChapterHint(options?.chapter ?? null);
+    setKnowledgeCandidateHint(options?.candidateId ?? null);
     setKnowledgeEntryHint(null);
     setKnowledgeQueryHint('');
     setKnowledgeStarredHint(false);
@@ -185,6 +207,8 @@ export default function App() {
 
   const handleSearchKnowledge = (query: string) => {
     setKnowledgeModeHint('dictionary');
+    setKnowledgeSectionHint(null);
+    setKnowledgeChapterHint(null);
     setKnowledgeCandidateHint(null);
     setKnowledgeEntryHint(null);
     setKnowledgeQueryHint(query);
@@ -196,6 +220,8 @@ export default function App() {
 
   const handleOpenStarredKnowledge = () => {
     setKnowledgeModeHint('dictionary');
+    setKnowledgeSectionHint(null);
+    setKnowledgeChapterHint(null);
     setKnowledgeCandidateHint(null);
     setKnowledgeEntryHint(null);
     setKnowledgeQueryHint('');
@@ -277,7 +303,7 @@ export default function App() {
   }) => {
     if (activeSessionRemaining > 0) {
       setPendingSessionInterrupt({
-        targetLabel: '外置试学库卡片',
+        targetLabel: '章节知识卡片',
         onConfirm: () => executeStartExternalReview(options),
       });
       return;
@@ -356,8 +382,8 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => setShowSettings(true)}
-              aria-label="打开口令设置与数据备份"
+              onClick={() => openSettingsModal(false)}
+              aria-label="打开设置与数据备份"
               className="relative min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
             >
               <ShieldCheck className="w-4 h-4" aria-hidden="true" />
@@ -390,7 +416,7 @@ export default function App() {
                 e.preventDefault();
                 handleNavigateTab('today');
               }}
-              className="block text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50 px-2 whitespace-nowrap"
+              className="block text-lg font-bold tracking-tight text-slate-900 dark:text-slate-50 px-2 whitespace-nowrap"
             >
               护小记
             </a>
@@ -450,7 +476,7 @@ export default function App() {
           <div className="space-y-2.5 pt-4 border-t border-slate-100 dark:border-slate-800">
             <button
               type="button"
-              onClick={() => setShowSettings(true)}
+              onClick={() => openSettingsModal(false)}
               className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-between gap-2 transition-colors whitespace-nowrap"
             >
               <span className="flex items-center gap-2">
@@ -554,6 +580,7 @@ export default function App() {
                 cards={store.cards}
                 externalKnowledge={store.externalKnowledge}
                 mistakes={store.mistakes}
+                casesCount={store.cases.length}
                 daily={store.daily}
                 activeSession={store.activeSession}
                 onExamDateChange={store.setExamDate}
@@ -561,7 +588,7 @@ export default function App() {
                 onResumeActiveSession={() => handleNavigateTab('memory')}
                 onStartDueReview={handleStartDueReview}
                 onOpenKnowledgeEntry={handleOpenKnowledgeEntry}
-                onOpenExternalKnowledge={() => handleOpenExternalKnowledge()}
+                onOpenChapterLibrary={handleOpenChapterLibrary}
                 onStartExternalReview={handleStartExternalReview}
                 onSearchKnowledge={handleSearchKnowledge}
                 onOpenFlashcardSearch={handleOpenFlashcardSearch}
@@ -573,12 +600,14 @@ export default function App() {
 
             {activeTab === 'knowledge' && (
               <KnowledgeDictionaryView
-                key={`${knowledgeNavNonce}-${knowledgeModeHint}-${knowledgeStarredHint ? 'star' : 'all'}`}
+                key={`${knowledgeNavNonce}-${resolvedKnowledgeMode}-${knowledgeSectionHint ?? 'all'}-${knowledgeChapterHint ?? 'all'}-${knowledgeStarredHint ? 'star' : 'all'}`}
                 entries={store.knowledgeEntries}
                 cards={store.cards}
                 externalKnowledge={store.externalKnowledge}
                 storageUsage={store.storageUsage}
-                initialMode={knowledgeModeHint}
+                initialMode={resolvedKnowledgeMode}
+                initialSection={knowledgeSectionHint}
+                initialChapter={knowledgeChapterHint}
                 initialCandidateId={knowledgeCandidateHint}
                 initialQuery={knowledgeQueryHint}
                 initialEntryId={knowledgeEntryHint}
@@ -592,13 +621,13 @@ export default function App() {
                 onVerifyEntry={store.verifyKnowledgeEntry}
                 onAddEntry={store.addKnowledgeEntry}
                 onAddCardFromEntry={store.addCardFromKnowledgeEntry}
-                onImportExternalJson={store.importExternalKnowledgeJson}
                 onSetCardSuspended={store.setCardSuspended}
                 onSubmitFeedback={store.submitKnowledgeFeedback}
                 onExportFeedbackJson={store.exportFeedbackJson}
                 onStartExternalReview={handleStartExternalReview}
                 onJumpToMemory={(subject) => handleStartDueReview(subject)}
-                onOpenSettings={() => setShowSettings(true)}
+                onOpenSettings={() => openSettingsModal(false)}
+                onOpenAdvancedSettings={() => openSettingsModal(true)}
               />
             )}
 
@@ -617,7 +646,9 @@ export default function App() {
                 onPauseSession={() => handleNavigateTab('today')}
                 onEndSession={store.clearActiveSession}
                 onOpenKnowledgeEntry={handleOpenKnowledgeEntry}
-                onOpenExternalCandidate={(candId) => handleOpenExternalKnowledge(candId)}
+                onOpenExternalCandidate={(candId) =>
+                  handleOpenChapterLibrary({ candidateId: candId })
+                }
                 onReview={store.recordCardReview}
                 onToggleStar={store.toggleCardStar}
                 onVerifyCard={store.verifyFlashcard}
@@ -626,7 +657,7 @@ export default function App() {
                 onExportFeedbackJson={store.exportFeedbackJson}
                 onUpdateCard={store.updateFlashcard}
                 onAddCards={store.addFlashcards}
-                onOpenSettings={() => setShowSettings(true)}
+                onOpenSettings={() => openSettingsModal(false)}
               />
             )}
 
@@ -645,7 +676,7 @@ export default function App() {
                 onSaveCaseFlashcard={(card) => store.addFlashcards([card])}
                 onAddPodcast={store.addPodcast}
                 onMarkPodcastListened={store.recordPodcastListened}
-                onOpenSettings={() => setShowSettings(true)}
+                onOpenSettings={() => openSettingsModal(false)}
               />
             )}
           </div>
@@ -657,8 +688,13 @@ export default function App() {
         <SettingsModal
           currentVersion={currentVersion}
           externalKnowledge={store.externalKnowledge}
+          bundledKnowledgeStatus={store.bundledKnowledgeStatus}
+          initialExpandAdvanced={settingsOpenAdvanced}
           storageUsage={store.storageUsage}
-          onClose={() => setShowSettings(false)}
+          onClose={() => {
+            setShowSettings(false);
+            setSettingsOpenAdvanced(false);
+          }}
           onExportBackup={store.exportBackupJson}
           onImportBackup={store.importBackupJson}
           onImportExternalKnowledge={store.importExternalKnowledgeJson}

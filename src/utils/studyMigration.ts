@@ -314,6 +314,13 @@ export function migrateStudyState(
         feedbacks: Array.isArray(raw.externalKnowledge.feedbacks)
           ? raw.externalKnowledge.feedbacks
           : [],
+        ...(raw.externalKnowledge.syllabusNodes
+          ? { syllabusNodes: raw.externalKnowledge.syllabusNodes }
+          : {}),
+        ...(raw.externalKnowledge.questions
+          ? { questions: raw.externalKnowledge.questions }
+          : {}),
+        ...(raw.externalKnowledge.cases ? { cases: raw.externalKnowledge.cases } : {}),
       }
     : defaults.externalKnowledge ?? createEmptyExternalKnowledgeStore();
 

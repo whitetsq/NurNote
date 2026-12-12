@@ -152,13 +152,74 @@ export const ExternalKnowledgePackageInputSchema = z
         facts: z.number().int().min(0).optional(),
         cards: z.number().int().min(0).optional(),
         distinct_candidate_ids: z.number().int().min(0).optional(),
+        syllabus_nodes: z.number().int().min(0).optional(),
+        questions: z.number().int().min(0).optional(),
+        cases: z.number().int().min(0).optional(),
         by_section: z.record(z.string(), z.number().int().min(0)).optional(),
         by_subject: z.record(z.string(), z.number().int().min(0)).optional(),
       })
+      .passthrough()
       .optional(),
     sources: z.record(z.string().min(1), ExternalKnowledgeSourceSchema),
     facts: z.array(ExternalKnowledgeFactSchema),
     cards: z.array(ExternalKnowledgeCardInputSchema),
+    syllabus_nodes: z
+      .array(
+        z
+          .object({
+            id: z.string().trim().min(1).max(180),
+            parent_id: z.string().trim().max(180).nullable().optional(),
+            level: z.string().trim().max(40).optional(),
+            title: z.string().trim().min(1).max(300),
+            code: z.string().trim().max(60).optional(),
+            requirement: z.string().trim().max(40).optional(),
+            exam_subjects: z.array(ExternalNursingSubjectSchema).max(4).optional(),
+            order: z.number().int().min(0).optional(),
+            revision: z.number().int().min(1).optional(),
+          })
+          .passthrough()
+      )
+      .optional(),
+    questions: z
+      .array(
+        z
+          .object({
+            id: z.string().trim().min(1).max(180),
+            fact_id: z.string().trim().max(180).optional(),
+            candidate_id: z.string().trim().max(180).optional(),
+            question_type: z.string().trim().max(40).optional(),
+            stem: z.string().trim().min(1).max(2000),
+            options: z.array(z.string().trim().min(1).max(600)).min(2).max(10),
+            correct_index: z.number().int().min(0).max(9).optional(),
+            correct_answer: z.string().trim().max(400).optional(),
+            explanation: z.string().trim().max(3000).optional(),
+            exam_subjects: z.array(ExternalNursingSubjectSchema).max(4).optional(),
+            revision: z.number().int().min(1).optional(),
+            review_status: z.string().trim().max(160).optional(),
+            production_release_status: z.string().trim().max(80).optional(),
+          })
+          .passthrough()
+      )
+      .optional(),
+    cases: z
+      .array(
+        z
+          .object({
+            id: z.string().trim().min(1).max(180),
+            candidate_id: z.string().trim().max(180).optional(),
+            fact_ids: z.array(z.string().trim().min(1).max(180)).optional(),
+            title: z.string().trim().min(1).max(300),
+            department: z.string().trim().max(120).optional(),
+            exam_subjects: z.array(ExternalNursingSubjectSchema).max(4).optional(),
+            vignette: z.string().trim().min(1).max(4000),
+            questions: z.array(z.any()).optional(),
+            revision: z.number().int().min(1).optional(),
+            review_status: z.string().trim().max(160).optional(),
+            production_release_status: z.string().trim().max(80).optional(),
+          })
+          .passthrough()
+      )
+      .optional(),
     revoked_fact_ids: z.array(z.string().trim().min(1).max(180)).optional(),
     revoked_card_ids: z.array(z.string().trim().min(1).max(180)).optional(),
     revocations: z.array(ExternalRevocationEntrySchema).optional(),
@@ -169,12 +230,16 @@ export const ExternalKnowledgePackageInputSchema = z
       (pkg.revoked_fact_ids?.length ?? 0) > 0 ||
       (pkg.revoked_card_ids?.length ?? 0) > 0 ||
       (pkg.revocations?.length ?? 0) > 0;
+    const hasFutureContent =
+      (pkg.syllabus_nodes?.length ?? 0) > 0 ||
+      (pkg.questions?.length ?? 0) > 0 ||
+      (pkg.cases?.length ?? 0) > 0;
 
-    if (pkg.facts.length === 0 && pkg.cards.length === 0 && !hasRevocations) {
+    if (pkg.facts.length === 0 && pkg.cards.length === 0 && !hasRevocations && !hasFutureContent) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['cards'],
-        message: '知识包不能为空：至少需要包含学习卡片、知识事实或撤回声明。',
+        message: '知识包不能为空：至少需要包含学习卡片、知识事实、题库/病例或撤回声明。',
       });
     }
 
@@ -245,10 +310,14 @@ export const ImportedExternalPackageMetaSchema = z.object({
   package_sha256: z.string().trim().max(128).optional(),
   verified_sha256: z.string().trim().max(128).optional(),
   integrity_note: z.string().trim().max(400).optional(),
+  installedFrom: z.enum(['bundled', 'manual', 'controlled-url']).optional(),
   counts: z.object({
     facts: z.number().int().min(0),
     cards: z.number().int().min(0),
     distinct_candidate_ids: z.number().int().min(0),
+    syllabus_nodes: z.number().int().min(0).optional(),
+    questions: z.number().int().min(0).optional(),
+    cases: z.number().int().min(0).optional(),
     by_section: z.record(z.string(), z.number().int().min(0)),
     by_subject: z.record(z.string(), z.number().int().min(0)).optional(),
   }),
@@ -320,4 +389,7 @@ export const ExternalKnowledgeStoreSchema = z.object({
   sources: z.record(z.string().min(1), ExternalKnowledgeSourceSchema),
   facts: z.record(z.string().min(1), ExternalKnowledgeFactSchema),
   feedbacks: z.array(KnowledgeFeedbackRecordSchema),
+  syllabusNodes: z.record(z.string().min(1), z.any()).optional(),
+  questions: z.record(z.string().min(1), z.any()).optional(),
+  cases: z.record(z.string().min(1), z.any()).optional(),
 });

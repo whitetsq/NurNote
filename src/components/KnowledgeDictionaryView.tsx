@@ -78,6 +78,8 @@ interface KnowledgeDictionaryViewProps {
   externalKnowledge?: ExternalKnowledgeStore;
   storageUsage?: StorageUsageSnapshot;
   initialMode?: 'dictionary' | 'external';
+  initialSection?: string | null;
+  initialChapter?: string | null;
   initialCandidateId?: string | null;
   initialQuery?: string;
   initialEntryId?: string | null;
@@ -130,6 +132,7 @@ interface KnowledgeDictionaryViewProps {
   }) => void;
   onJumpToMemory?: (subject?: NursingSubject) => void;
   onOpenSettings?: () => void;
+  onOpenAdvancedSettings?: () => void;
 }
 
 const HOT_QUERIES = ['洋地黄', 'COPD', '低钾', '硫酸镁', '产后出血', '输血', 'DKA'];
@@ -211,6 +214,8 @@ export const KnowledgeDictionaryView: React.FC<KnowledgeDictionaryViewProps> = (
   externalKnowledge,
   storageUsage,
   initialMode = 'dictionary',
+  initialSection = null,
+  initialChapter = null,
   initialCandidateId = null,
   initialQuery = '',
   initialEntryId = null,
@@ -224,13 +229,13 @@ export const KnowledgeDictionaryView: React.FC<KnowledgeDictionaryViewProps> = (
   onUpdateEntry,
   onAddEntry,
   onAddCardFromEntry,
-  onImportExternalJson,
   onSetCardSuspended,
   onSubmitFeedback,
   onExportFeedbackJson,
   onStartExternalReview,
   onJumpToMemory,
   onOpenSettings,
+  onOpenAdvancedSettings,
 }) => {
   const [libraryMode, setLibraryMode] = useState<'dictionary' | 'external'>(initialMode);
   const [query, setQuery] = useState(initialQuery);
@@ -502,26 +507,13 @@ export const KnowledgeDictionaryView: React.FC<KnowledgeDictionaryViewProps> = (
 
   return (
     <div className="space-y-5">
-      {/* Library Mode Switcher: 内置词典 vs 外置试学库 */}
-      {externalKnowledge && onImportExternalJson && onSetCardSuspended && onSubmitFeedback && onExportFeedbackJson && (
+      {/* Library Mode Switcher: 章节知识库 (试学内置) vs 高频知识词典 */}
+      {externalKnowledge && onSetCardSuspended && onSubmitFeedback && onExportFeedbackJson && (
         <div
           role="tablist"
           aria-label="知识库模式切换"
           className="inline-flex items-center gap-1 p-1 rounded-2xl bg-slate-200/70 dark:bg-slate-800/80"
         >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={libraryMode === 'dictionary'}
-            onClick={() => setLibraryMode('dictionary')}
-            className={`min-h-[38px] px-4 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
-              libraryMode === 'dictionary'
-                ? 'bg-white dark:bg-[#131C21] text-[#0E746D] dark:text-[#5EEAD4] shadow-xs'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-            }`}
-          >
-            内置知识词典 ({entries.length})
-          </button>
           <button
             type="button"
             role="tab"
@@ -533,17 +525,29 @@ export const KnowledgeDictionaryView: React.FC<KnowledgeDictionaryViewProps> = (
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
             }`}
           >
-            <span>外置试学库 ({externalFactCount})</span>
-            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300">
-              Beta
+            <span>章节知识库 ({externalFactCount})</span>
+            <span className="text-xs font-medium text-amber-700 dark:text-amber-300">
+              · 试学
             </span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={libraryMode === 'dictionary'}
+            onClick={() => setLibraryMode('dictionary')}
+            className={`min-h-[38px] px-4 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+              libraryMode === 'dictionary'
+                ? 'bg-white dark:bg-[#131C21] text-[#0E746D] dark:text-[#5EEAD4] shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+            }`}
+          >
+            高频知识词典 ({entries.length})
           </button>
         </div>
       )}
 
       {libraryMode === 'external' &&
       externalKnowledge &&
-      onImportExternalJson &&
       onSetCardSuspended &&
       onSubmitFeedback &&
       onExportFeedbackJson &&
@@ -552,12 +556,14 @@ export const KnowledgeDictionaryView: React.FC<KnowledgeDictionaryViewProps> = (
           externalKnowledge={externalKnowledge}
           cards={cards}
           storageUsage={storageUsage}
+          initialSection={initialSection}
+          initialChapter={initialChapter}
           initialCandidateId={initialCandidateId}
-          onImportExternalJson={onImportExternalJson}
           onSetCardSuspended={onSetCardSuspended}
           onSubmitFeedback={onSubmitFeedback}
           onExportFeedbackJson={onExportFeedbackJson}
           onStartExternalReview={onStartExternalReview}
+          onOpenAdvancedSettings={onOpenAdvancedSettings ?? onOpenSettings}
         />
       ) : (
         <>
@@ -565,8 +571,8 @@ export const KnowledgeDictionaryView: React.FC<KnowledgeDictionaryViewProps> = (
           <section className="rounded-2xl bg-white dark:bg-[#131C21] border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
           <div>
-            <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
-              知识词典
+            <h1 className="text-[17px] sm:text-lg font-bold tracking-tight text-slate-900 dark:text-slate-50">
+              高频知识词典
             </h1>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
               共 {entries.length} 条 · 支持缩写、药物、症状与口诀检索
@@ -814,7 +820,7 @@ export const KnowledgeDictionaryView: React.FC<KnowledgeDictionaryViewProps> = (
                       <p className="text-xs text-slate-500 dark:text-slate-400 line-clamp-2 leading-relaxed">
                         {entry.summary}
                       </p>
-                      <p className="text-[11px] text-slate-400 dark:text-slate-500">
+                      <p className="text-xs text-slate-400 dark:text-slate-500">
                         <span>{entry.subject}</span>
                         <span className="mx-1.5">·</span>
                         <span>{entry.chapter}</span>
@@ -895,7 +901,7 @@ export const KnowledgeDictionaryView: React.FC<KnowledgeDictionaryViewProps> = (
                         </button>
                       )}
                     </p>
-                    <h2 className="mt-1.5 text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50 text-balance">
+                    <h2 className="mt-1.5 text-[17px] sm:text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50 text-balance">
                       {activeEntry.title}
                     </h2>
                     {activeEntry.aliases.length > 0 && (

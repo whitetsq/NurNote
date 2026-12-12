@@ -14,6 +14,11 @@ on:
         description: '后端服务 HTTPS 地址（留空则使用仓库 Secret VITE_API_BASE_URL）'
         required: false
         default: ''
+      include_private_knowledge:
+        description: '是否打包私有试学内置知识库（需配置仓库 Secret PRIVATE_KNOWLEDGE_PACK_BASE64）'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -75,10 +80,25 @@ jobs:
           bun run test
 
       - name: Build web frontend bundle
+        shell: bash
         env:
           VITE_API_BASE_URL: ${{ steps.meta.outputs.api_url }}
           VITE_APP_VERSION: ${{ steps.meta.outputs.version }}
-        run: bun run build
+          INCLUDE_PRIVATE_KB: ${{ inputs.include_private_knowledge }}
+          PRIVATE_KNOWLEDGE_PACK_BASE64: ${{ secrets.PRIVATE_KNOWLEDGE_PACK_BASE64 }}
+        run: |
+          if [[ "$INCLUDE_PRIVATE_KB" == "true" && -n "$PRIVATE_KNOWLEDGE_PACK_BASE64" ]]; then
+            mkdir -p .private-packs
+            echo "$PRIVATE_KNOWLEDGE_PACK_BASE64" | base64 -d > .private-packs/bundled-knowledge.json
+            export NURNOTE_BUNDLED_KNOWLEDGE_PACK=".private-packs/bundled-knowledge.json"
+            echo "Building private trial APK with bundled knowledge pack"
+            bun run build
+            rm -f .private-packs/bundled-knowledge.json
+          else
+            export NURNOTE_PUBLIC_BUILD="true"
+            echo "Building public bundle without private knowledge pack"
+            bun run build
+          fi
 
       - name: Prepare Capacitor Android project
         run: |

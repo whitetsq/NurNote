@@ -131,6 +131,50 @@ export interface ExternalFeedbackContract {
   privacy: string;
 }
 
+export type ExternalPackageInstallSource = 'bundled' | 'manual' | 'controlled-url';
+
+export interface ExternalSyllabusNode {
+  id: string;
+  parent_id?: string | null;
+  level?: 'discipline' | 'chapter' | 'topic' | 'point' | string;
+  title: string;
+  code?: string;
+  requirement?: string;
+  exam_subjects?: NursingSubject[];
+  order?: number;
+  revision?: number;
+}
+
+export interface ExternalQuizQuestion {
+  id: string;
+  fact_id?: string;
+  candidate_id?: string;
+  question_type?: 'A1' | 'A2' | 'A3' | 'A4' | 'B1' | 'mcq' | string;
+  stem: string;
+  options: string[];
+  correct_index?: number;
+  correct_answer?: string;
+  explanation?: string;
+  exam_subjects?: NursingSubject[];
+  revision?: number;
+  review_status?: string;
+  production_release_status?: string;
+}
+
+export interface ExternalClinicalCaseItem {
+  id: string;
+  candidate_id?: string;
+  fact_ids?: string[];
+  title: string;
+  department?: string;
+  exam_subjects?: NursingSubject[];
+  vignette: string;
+  questions?: ExternalQuizQuestion[];
+  revision?: number;
+  review_status?: string;
+  production_release_status?: string;
+}
+
 export interface ExternalKnowledgePackageInput {
   schema_version: string;
   package_id: string;
@@ -152,12 +196,20 @@ export interface ExternalKnowledgePackageInput {
     facts?: number;
     cards?: number;
     distinct_candidate_ids?: number;
+    syllabus_nodes?: number;
+    questions?: number;
+    cases?: number;
     by_section?: Record<string, number>;
     by_subject?: Record<string, number>;
+    [key: string]: unknown;
   };
   sources: Record<string, ExternalKnowledgeSource>;
   facts: ExternalKnowledgeFact[];
   cards: ExternalKnowledgeCardInput[];
+  /** Forward-compatible optional collections for future full syllabus, MCQ, and case packs */
+  syllabus_nodes?: ExternalSyllabusNode[];
+  questions?: ExternalQuizQuestion[];
+  cases?: ExternalClinicalCaseItem[];
   revoked_fact_ids?: string[];
   revoked_card_ids?: string[];
   revocations?: ExternalRevocationEntry[];
@@ -183,10 +235,14 @@ export interface ImportedExternalPackageMeta {
   package_sha256?: string;
   verified_sha256?: string;
   integrity_note?: string;
+  installedFrom?: ExternalPackageInstallSource;
   counts: {
     facts: number;
     cards: number;
     distinct_candidate_ids: number;
+    syllabus_nodes?: number;
+    questions?: number;
+    cases?: number;
     by_section: Record<string, number>;
     by_subject?: Record<string, number>;
   };
@@ -266,6 +322,10 @@ export interface ExternalKnowledgeStore {
   sources: Record<string, ExternalKnowledgeSource>;
   facts: Record<string, ExternalKnowledgeFact>;
   feedbacks: KnowledgeFeedbackRecord[];
+  /** Optional forward-compatible collections persisted alongside facts/cards */
+  syllabusNodes?: Record<string, ExternalSyllabusNode>;
+  questions?: Record<string, ExternalQuizQuestion>;
+  cases?: Record<string, ExternalClinicalCaseItem>;
 }
 
 export interface ComparisonRow {

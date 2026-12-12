@@ -4,6 +4,7 @@ import {
   ArrowUpCircle,
   Bell,
   CheckCircle2,
+  ChevronDown,
   Database,
   Download,
   Info,
@@ -11,6 +12,7 @@ import {
   Loader2,
   LogOut,
   ShieldCheck,
+  SlidersHorizontal,
   Upload,
   X,
 } from 'lucide-react';
@@ -26,6 +28,7 @@ import {
   type ReleaseCheckInfo,
 } from '../utils/appUpdate';
 import { clearAccessSession, setAccessSession } from '../utils/authSession';
+import type { BundledKnowledgeBootstrapStatus } from '../utils/bundledKnowledge';
 import { getControlledKnowledgePackUrl } from '../utils/externalKnowledge';
 import {
   formatStorageBytes,
@@ -53,12 +56,15 @@ export interface AuthStatusPayload {
 interface SettingsModalProps {
   currentVersion: string;
   externalKnowledge?: ExternalKnowledgeStore;
+  bundledKnowledgeStatus?: BundledKnowledgeBootstrapStatus;
+  initialExpandAdvanced?: boolean;
   storageUsage?: StorageUsageSnapshot;
   onClose: () => void;
   onExportBackup: () => string;
   onImportBackup: (rawText: string) => BackupImportResult | Promise<BackupImportResult>;
   onImportExternalKnowledge?: (
-    rawText: string
+    rawText: string,
+    installSource?: 'manual' | 'controlled-url'
   ) => ExternalPackageImportResult | Promise<ExternalPackageImportResult>;
   onExportFeedbackJson?: () => string;
   onAuthChanged?: (status: AuthStatusPayload) => void;
@@ -69,6 +75,8 @@ interface SettingsModalProps {
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   currentVersion,
   externalKnowledge,
+  bundledKnowledgeStatus = 'none',
+  initialExpandAdvanced = false,
   storageUsage,
   onClose,
   onExportBackup,
@@ -83,6 +91,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const extPackInputRef = useRef<HTMLInputElement | null>(null);
   const [status, setStatus] = useState<AuthStatusPayload | null>(null);
   const [loadingStatus, setLoadingStatus] = useState(true);
+  const [showAdvancedKnowledge, setShowAdvancedKnowledge] = useState(initialExpandAdvanced);
 
   const [inviteCode, setInviteCode] = useState('');
   const [redeeming, setRedeeming] = useState(false);
@@ -260,7 +269,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     const reader = new FileReader();
     reader.onload = async () => {
       const text = typeof reader.result === 'string' ? reader.result : '';
-      const result = await onImportExternalKnowledge(text);
+      const result = await onImportExternalKnowledge(text, 'manual');
       setExtMsg(formatExternalImportMessage(result));
       if (extPackInputRef.current) extPackInputRef.current.value = '';
     };
@@ -275,7 +284,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       const res = await fetch(controlledPackUrl, { cache: 'no-store' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const raw = await res.text();
-      const result = await onImportExternalKnowledge(raw);
+      const result = await onImportExternalKnowledge(raw, 'controlled-url');
       setExtMsg(formatExternalImportMessage(result));
     } catch {
       setExtMsg({ type: 'err', text: '读取受控分发知识包失败，请改用本地 JSON 导入。' });
@@ -359,7 +368,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               id="settings-modal-title"
               className="text-base font-bold text-slate-900 dark:text-slate-50"
             >
-              口令设置与数据备份
+              设置与数据备份
             </h2>
           </div>
           <button
@@ -499,86 +508,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           )}
         </section>
 
-        {/* Section 2: External Knowledge Base Import & Feedback Export */}
-        {onImportExternalKnowledge && (
-          <section className="pt-5 border-t border-slate-100 dark:border-slate-800 space-y-3">
-            <div>
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-                <Database className="w-4 h-4 text-[#0E746D] dark:text-[#5EEAD4]" aria-hidden="true" />
-                <span>外部知识库导入与反馈导出（私有试学版）</span>
-              </h3>
-              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                支持导入或增量更新外部 JSON 知识数据包，保留稳定 ID、版本哈希与原有 FSRS 学习记录；正式发布阻断，不用于临床决策。
-              </p>
-              {externalKnowledge && externalKnowledge.packages.length > 0 && (
-                <p className="mt-1 text-[11px] font-mono-num text-slate-600 dark:text-slate-300">
-                  当前最新包：{externalKnowledge.packages[0].package_id} ({externalKnowledge.packages[0].schema_version}) ·{' '}
-                  {Object.keys(externalKnowledge.facts).length} 条事实 · {externalKnowledge.feedbacks.length} 条反馈
-                </p>
-              )}
-            </div>
-
-            <input
-              ref={extPackInputRef}
-              type="file"
-              accept=".json,application/json"
-              onChange={handleExtPackFile}
-              className="sr-only"
-              id="settings-external-pack-file"
-            />
-
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => extPackInputRef.current?.click()}
-                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#0E746D] text-white text-xs font-semibold hover:bg-[#0B5E58] inline-flex items-center gap-1.5 whitespace-nowrap"
-              >
-                <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>导入 / 更新本地 JSON 知识包</span>
-              </button>
-              {controlledPackUrl && (
-                <button
-                  type="button"
-                  onClick={handleLoadControlledPackInSettings}
-                  disabled={loadingBetaPack}
-                  className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[#CBE0DD] dark:border-[#1E3B40] text-[#0E746D] dark:text-[#5EEAD4] text-xs font-semibold hover:bg-[#EEF5F4] dark:hover:bg-[#132629] disabled:opacity-60 inline-flex items-center gap-1.5 whitespace-nowrap"
-                >
-                  {loadingBetaPack && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
-                  <span>从受控分发地址同步</span>
-                </button>
-              )}
-              {onExportFeedbackJson && (
-                <button
-                  type="button"
-                  onClick={handleDownloadFeedbackInSettings}
-                  disabled={(externalKnowledge?.feedbacks.length ?? 0) === 0}
-                  className="min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-45 inline-flex items-center gap-1.5 whitespace-nowrap"
-                >
-                  <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>导出反馈 JSON ({externalKnowledge?.feedbacks.length ?? 0})</span>
-                </button>
-              )}
-            </div>
-            <p className="text-[11px] text-slate-400 dark:text-slate-500 leading-relaxed">
-              私有试学知识包已与公开代码仓库分离；写入前自动重算规范化 JSON 的 SHA-256（仅校验文件完整性，不等同于发布者身份认证）。
-            </p>
-
-            {extMsg && (
-              <p
-                role={extMsg.type === 'err' ? 'alert' : 'status'}
-                className={`text-xs font-medium ${
-                  extMsg.type === 'err'
-                    ? 'text-rose-700 dark:text-rose-400'
-                    : 'text-emerald-700 dark:text-emerald-400'
-                }`}
-              >
-                {extMsg.text}
-              </p>
-            )}
-          </section>
-        )}
-
-        {/* Section 3: Study Data Backup & Restore */}
+        {/* Section 2: Study Data Backup & Restore */}
         <section className="pt-5 border-t border-slate-100 dark:border-slate-800 space-y-3.5">
           <div>
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -614,7 +544,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 />
               </div>
               <p
-                className={`text-[11px] leading-relaxed ${
+                className={`text-xs leading-relaxed ${
                   storageUsage.level === 'critical'
                     ? 'text-rose-700 dark:text-rose-300 font-medium'
                     : storageUsage.level === 'warning'
@@ -756,6 +686,143 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </p>
           )}
         </section>
+
+        {/* Section 4: Collapsible Advanced Settings — Knowledge Maintenance & Version Management */}
+        {onImportExternalKnowledge && (
+          <section className="pt-5 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              aria-expanded={showAdvancedKnowledge}
+              onClick={() => setShowAdvancedKnowledge((v) => !v)}
+              className="w-full min-h-[42px] flex items-center justify-between gap-2 text-left rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800/50 px-2 -mx-2 transition-colors"
+            >
+              <span className="text-sm font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                <SlidersHorizontal className="w-4 h-4 text-slate-500 dark:text-slate-400" aria-hidden="true" />
+                <span>高级设置 · 知识库维护与版本管理</span>
+              </span>
+              <ChevronDown
+                className={`w-4 h-4 text-slate-400 transition-transform ${
+                  showAdvancedKnowledge ? 'rotate-180' : ''
+                }`}
+                aria-hidden="true"
+              />
+            </button>
+
+            {showAdvancedKnowledge && (
+              <div className="mt-3 rounded-2xl bg-[#F6F9F9] dark:bg-[#0E171B] border border-slate-200/80 dark:border-slate-800 p-4 space-y-3.5">
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                      <Database className="w-3.5 h-3.5 text-[#0E746D] dark:text-[#5EEAD4]" aria-hidden="true" />
+                      <span>当前内置 / 已安装知识包</span>
+                    </span>
+                    <span className="text-xs text-amber-800 dark:text-amber-300 font-medium">
+                      私有试学版 · 正式发布阻断
+                    </span>
+                  </div>
+
+                  {externalKnowledge && externalKnowledge.packages.length > 0 ? (
+                    <div className="text-xs text-slate-600 dark:text-slate-300 space-y-1 tabular-nums">
+                      <p className="font-mono-num break-all">
+                        {externalKnowledge.packages[0].package_id} ({externalKnowledge.packages[0].schema_version})
+                      </p>
+                      <p>
+                        来源：
+                        {externalKnowledge.packages[0].installedFrom === 'bundled'
+                          ? '安装包内置自动初始化'
+                          : externalKnowledge.packages[0].installedFrom === 'controlled-url'
+                          ? '受控分发同步'
+                          : '本地 JSON 维护导入'}
+                        {bundledKnowledgeStatus === 'newer-installed'
+                          ? '（当前版本高于内置包）'
+                          : ''}
+                        {' · '}
+                        {Object.keys(externalKnowledge.facts).length} 条事实 ·{' '}
+                        {externalKnowledge.packages[0].counts.cards} 张卡片 ·{' '}
+                        {externalKnowledge.feedbacks.length} 条反馈
+                      </p>
+                      {(externalKnowledge.packages[0].verified_sha256 ||
+                        externalKnowledge.packages[0].package_sha256) && (
+                        <p className="font-mono-num text-[11px] text-emerald-700 dark:text-emerald-400">
+                          SHA-256 已验：
+                          {(
+                            externalKnowledge.packages[0].verified_sha256 ??
+                            externalKnowledge.packages[0].package_sha256 ??
+                            ''
+                          ).slice(0, 16)}
+                          …（仅完整性校验）
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                      当前为公开构建版（未内置私有试学知识库）。如需测试或维护，可通过下方按钮导入本地 JSON 知识包。
+                    </p>
+                  )}
+                </div>
+
+                <input
+                  ref={extPackInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={handleExtPackFile}
+                  className="sr-only"
+                  id="settings-external-pack-file"
+                />
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => extPackInputRef.current?.click()}
+                    className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#0E746D] text-white text-xs font-semibold hover:bg-[#0B5E58] inline-flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>导入 / 增量更新本地 JSON</span>
+                  </button>
+                  {controlledPackUrl && (
+                    <button
+                      type="button"
+                      onClick={handleLoadControlledPackInSettings}
+                      disabled={loadingBetaPack}
+                      className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[#CBE0DD] dark:border-[#1E3B40] text-[#0E746D] dark:text-[#5EEAD4] text-xs font-semibold hover:bg-[#EEF5F4] dark:hover:bg-[#132629] disabled:opacity-60 inline-flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      {loadingBetaPack && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
+                      <span>从受控分发地址同步</span>
+                    </button>
+                  )}
+                  {onExportFeedbackJson && (
+                    <button
+                      type="button"
+                      onClick={handleDownloadFeedbackInSettings}
+                      disabled={(externalKnowledge?.feedbacks.length ?? 0) === 0}
+                      className="min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-45 inline-flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>导出反馈 JSON ({externalKnowledge?.feedbacks.length ?? 0})</span>
+                    </button>
+                  )}
+                </div>
+
+                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                  增量更新自动校验规范化 JSON 的 SHA-256、fact/card revision 与独立命名空间，保留原有 FSRS 复习历史、收藏、暂停与反馈记录；试学内容不用于临床决策。
+                </p>
+
+                {extMsg && (
+                  <p
+                    role={extMsg.type === 'err' ? 'alert' : 'status'}
+                    className={`text-xs font-medium ${
+                      extMsg.type === 'err'
+                        ? 'text-rose-700 dark:text-rose-400'
+                        : 'text-emerald-700 dark:text-emerald-400'
+                    }`}
+                  >
+                    {extMsg.text}
+                  </p>
+                )}
+              </div>
+            )}
+          </section>
+        )}
       </div>
     </div>
   );

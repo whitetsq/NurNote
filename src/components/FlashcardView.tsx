@@ -636,7 +636,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
       {/* Header & Controls */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-slate-50">
+          <h1 className="text-[17px] sm:text-lg font-bold text-slate-900 dark:text-slate-50">
             记忆卡
           </h1>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
@@ -765,8 +765,8 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
               >
                 {[
                   { id: 'all', label: `全部来源 (${cards.length})` },
-                  { id: 'external', label: `外置试学库 (${externalCardCount})` },
-                  { id: 'builtin', label: `内置与自建 (${cards.length - externalCardCount})` },
+                  { id: 'external', label: `章节试学库 (${externalCardCount})` },
+                  { id: 'builtin', label: `词典与自建 (${cards.length - externalCardCount})` },
                 ].map((src) => (
                   <button
                     key={src.id}
@@ -870,7 +870,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <div className="lg:col-span-8">
           {currentCard ? (
-            <div className="rounded-3xl bg-white dark:bg-[#131C21] border border-slate-200/80 dark:border-slate-800 p-6 sm:p-8 flex flex-col justify-between min-h-[380px]">
+            <div className="rounded-3xl bg-white dark:bg-[#131C21] border border-slate-200/80 dark:border-slate-800 p-5 sm:p-7 flex flex-col justify-between min-h-[360px]">
               {/* Card Metadata Top Line (clean unboxed typography, zero-pill) */}
               <div>
                 <div className="flex items-center justify-between gap-3">
@@ -923,7 +923,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
 
                 {/* External Knowledge Beta & Governance Strip */}
                 {currentCard.source === 'external-pack' && currentCard.externalMeta && (
-                  <div className="mt-3 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/60 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-900 dark:text-amber-200">
+                  <div className="mt-3 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/60 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-200">
                     <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0">
                       <ShieldAlert className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
                       <span className="font-semibold">私有试学版</span>
@@ -1003,7 +1003,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                 )}
 
                 {/* Front Prompt */}
-                <h2 className="mt-4 text-lg sm:text-xl font-semibold text-slate-900 dark:text-slate-50 leading-relaxed">
+                <h2 className="mt-4 text-[16px] sm:text-[18px] font-semibold text-slate-900 dark:text-slate-50 leading-relaxed">
                   {currentCard.front}
                 </h2>
 

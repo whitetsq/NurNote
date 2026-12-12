@@ -22,6 +22,10 @@ import type {
   StudyFlashcard,
 } from '../types/study';
 import {
+  applyBundledKnowledgePackage,
+  type BundledKnowledgeBootstrapStatus,
+} from '../utils/bundledKnowledge';
+import {
   buildFeedbackExportPayload,
   createEmptyExternalKnowledgeStore,
   createKnowledgeFeedbackRecord,
@@ -33,6 +37,7 @@ import {
 } from '../utils/externalKnowledge';
 import { createStudyFlashcard, reviewFlashcard } from '../utils/fsrsEngine';
 import { createBrowserStudyStorageAdapter } from '../utils/indexedDbStorage';
+import { loadBundledKnowledgeRaw } from '../utils/loadBundledKnowledge';
 import {
   buildTimedReviewQueue,
   createCardDraftFromEntry,
@@ -133,44 +138,78 @@ export function useStudyStore() {
   const [storageHydrated, setStorageHydrated] = useState<boolean>(
     () => !storageAdapter.isAsyncHydrationRequired
   );
+  const [bundledKnowledgeStatus, setBundledKnowledgeStatus] =
+    useState<BundledKnowledgeBootstrapStatus>('none');
 
   const latestStateRef = useRef<PersistedState>(state);
   latestStateRef.current = state;
   const lastCommittedStateRef = useRef<PersistedState | null>(null);
 
-  // Hydrate authoritative study state from IndexedDB on mount (and auto-migrate legacy LocalStorage data)
+  // Hydrate authoritative study state from IndexedDB on mount (and auto-migrate legacy LocalStorage data),
+  // then auto-initialize / incrementally upgrade the built-in private trial knowledge pack if bundled.
   useEffect(() => {
-    if (!storageAdapter.isAsyncHydrationRequired) {
-      setStorageHydrated(true);
-      return;
-    }
-
     let cancelled = false;
     void (async () => {
-      const hydrated = await storageAdapter.hydrateAsync();
-      if (cancelled) return;
+      let workingState = latestStateRef.current;
+      let hasCorruptBackup = initialBundle.corruptBackupRaw !== null;
+      let latestUsage = storageAdapter.measureUsage();
 
-      if (hydrated.raw !== null) {
-        const parsed = parsePersistedStateRawSafely(hydrated.raw, createDefaultState());
-        if (parsed.corruptBackupRaw !== null) {
-          await storageAdapter.saveCorruptBackupAsync(parsed.corruptBackupRaw);
-          if (cancelled) return;
-          setCorruptBackupRaw(parsed.corruptBackupRaw);
-          setState(parsed.state);
-        } else {
-          lastCommittedStateRef.current = parsed.state;
-          setCorruptBackupRaw(null);
-          setState(parsed.state);
+      if (storageAdapter.isAsyncHydrationRequired) {
+        const hydrated = await storageAdapter.hydrateAsync();
+        if (cancelled) return;
+        latestUsage = hydrated.usage;
+
+        if (hydrated.raw !== null) {
+          const parsed = parsePersistedStateRawSafely(hydrated.raw, createDefaultState());
+          if (parsed.corruptBackupRaw !== null) {
+            await storageAdapter.saveCorruptBackupAsync(parsed.corruptBackupRaw);
+            if (cancelled) return;
+            hasCorruptBackup = true;
+            setCorruptBackupRaw(parsed.corruptBackupRaw);
+            workingState = parsed.state;
+            setState(parsed.state);
+          } else {
+            hasCorruptBackup = false;
+            workingState = parsed.state;
+            lastCommittedStateRef.current = parsed.state;
+            latestStateRef.current = parsed.state;
+            setCorruptBackupRaw(null);
+            setState(parsed.state);
+          }
         }
       }
-      setStorageUsage(hydrated.usage);
+
+      if (!hasCorruptBackup) {
+        const bundledRaw = await loadBundledKnowledgeRaw();
+        if (cancelled) return;
+
+        if (bundledRaw) {
+          const boot = applyBundledKnowledgePackage(workingState, bundledRaw, new Date());
+          setBundledKnowledgeStatus(boot.status);
+          if (boot.changed) {
+            const writeRes = await storageAdapter.saveRawAsync(JSON.stringify(boot.nextState));
+            if (cancelled) return;
+            latestUsage = writeRes.usage;
+            if (writeRes.ok) {
+              lastCommittedStateRef.current = boot.nextState;
+              latestStateRef.current = boot.nextState;
+              setState(boot.nextState);
+              setStorageError(null);
+            } else {
+              setStorageError(writeRes.error);
+            }
+          }
+        }
+      }
+
+      setStorageUsage(latestUsage);
       setStorageHydrated(true);
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [storageAdapter]);
+  }, [storageAdapter, initialBundle.corruptBackupRaw]);
 
   // Guard: NEVER overwrite storage automatically before IndexedDB hydration completes
   // or while a corrupt backup awaits user export or reset.
@@ -555,7 +594,10 @@ export function useStudyStore() {
   );
 
   const importExternalKnowledgeJson = useCallback(
-    async (rawText: string): Promise<ExternalPackageImportResult> => {
+    async (
+      rawText: string,
+      installSource: 'manual' | 'controlled-url' = 'manual'
+    ): Promise<ExternalPackageImportResult> => {
       const parsed = parseExternalKnowledgePackage(rawText);
       if (!parsed.ok) {
         return { ok: false, code: parsed.code, error: parsed.error };
@@ -572,6 +614,7 @@ export function useStudyStore() {
           verifiedSha256: parsed.computedSha256,
           integrityNote: parsed.integrityNote,
           activeSession: currentState.activeSession,
+          installedFrom: installSource,
         }
       );
 
@@ -998,6 +1041,7 @@ export function useStudyStore() {
   return {
     ...state,
     externalKnowledge: state.externalKnowledge ?? createEmptyExternalKnowledgeStore(),
+    bundledKnowledgeStatus,
     storageError,
     storageUsage,
     storageHydrated,

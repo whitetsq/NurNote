@@ -8,9 +8,63 @@ import { VitePWA } from 'vite-plugin-pwa';
 
 const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url));
 
+const VIRTUAL_BUNDLED_KB_ID = 'virtual:nurnote-bundled-knowledge';
+const RESOLVED_VIRTUAL_BUNDLED_KB_ID = '\0' + VIRTUAL_BUNDLED_KB_ID;
+
+function resolveBundledKnowledgePackPath(): string | null {
+  if (process.env.NURNOTE_PUBLIC_BUILD === 'true') {
+    return null;
+  }
+
+  const explicitEnv = process.env.NURNOTE_BUNDLED_KNOWLEDGE_PACK?.trim();
+  if (explicitEnv) {
+    const resolved = path.isAbsolute(explicitEnv)
+      ? explicitEnv
+      : path.resolve(ROOT_DIR, explicitEnv);
+    return fs.existsSync(resolved) ? resolved : null;
+  }
+
+  // Private local/trial build auto-discovery from gitignored `.private-packs/`
+  const privateDir = path.resolve(ROOT_DIR, '.private-packs');
+  const preferredCandidates = [
+    path.join(privateDir, 'bundled-knowledge.json'),
+    path.join(privateDir, 'nurnote-knowledge-beta-0.2-preview1.json'),
+  ];
+  for (const candidate of preferredCandidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
 export default defineConfig(() => {
   return {
     plugins: [
+      {
+        name: 'nurnote-bundled-knowledge',
+        resolveId(id: string) {
+          if (id === VIRTUAL_BUNDLED_KB_ID) {
+            return RESOLVED_VIRTUAL_BUNDLED_KB_ID;
+          }
+          return undefined;
+        },
+        load(id: string) {
+          if (id !== RESOLVED_VIRTUAL_BUNDLED_KB_ID) {
+            return undefined;
+          }
+          const packPath = resolveBundledKnowledgePackPath();
+          if (!packPath) {
+            return 'export const BUNDLED_KNOWLEDGE_PACKAGE_RAW = null;\nexport const BUNDLED_KNOWLEDGE_PACK_FILENAME = null;\n';
+          }
+          const raw = fs.readFileSync(packPath, 'utf-8');
+          const filename = path.basename(packPath);
+          return (
+            `export const BUNDLED_KNOWLEDGE_PACKAGE_RAW = ${JSON.stringify(raw)};\n` +
+            `export const BUNDLED_KNOWLEDGE_PACK_FILENAME = ${JSON.stringify(filename)};\n`
+          );
+        },
+      },
       react(),
       tailwindcss(),
       VitePWA({
@@ -49,6 +103,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           navigateFallbackDenylist: [/^\/api\//],
           runtimeCaching: [

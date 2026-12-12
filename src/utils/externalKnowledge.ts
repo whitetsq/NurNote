@@ -11,6 +11,7 @@ import {
   type ExternalKnowledgeSource,
   type ExternalKnowledgeStore,
   type ExternalLifecycleStatus,
+  type ExternalPackageInstallSource,
   type ExternalSubjectClassificationSource,
   type ImportedExternalPackageMeta,
   type KnowledgeFeedbackRecord,
@@ -383,6 +384,9 @@ function computePackageCounts(
     facts: pkg.facts.length,
     cards: pkg.cards.length,
     distinct_candidate_ids: distinctCandidates.size,
+    ...(pkg.syllabus_nodes?.length ? { syllabus_nodes: pkg.syllabus_nodes.length } : {}),
+    ...(pkg.questions?.length ? { questions: pkg.questions.length } : {}),
+    ...(pkg.cases?.length ? { cases: pkg.cases.length } : {}),
     by_section: bySection,
     by_subject: pkg.counts?.by_subject ?? bySubject,
   };
@@ -710,6 +714,7 @@ export function mergeExternalKnowledgePackage(
     verifiedSha256?: string;
     integrityNote?: string;
     activeSession?: ActiveReviewSession | null;
+    installedFrom?: ExternalPackageInstallSource;
   } = {}
 ): ExternalPackageMergeResult {
   const nowIso = now.toISOString();
@@ -1389,6 +1394,7 @@ export function mergeExternalKnowledgePackage(
     package_sha256: pkg.package_sha256,
     verified_sha256: verifiedSha256,
     integrity_note: integrityNote,
+    installedFrom: options.installedFrom ?? existingPkg?.installedFrom,
     counts: computedCounts,
     feedback_contract: pkg.feedback_contract ?? DEFAULT_FEEDBACK_CONTRACT,
     importedAt: existingPkg?.importedAt ?? nowIso,
@@ -1399,13 +1405,47 @@ export function mergeExternalKnowledgePackage(
     ...baseStore.packages.filter((p) => p.package_id !== pkg.package_id),
   ];
 
+  // Forward-compatible merge for optional future syllabus_nodes, questions (MCQs), and cases (A3/A4)
+  let nextSyllabusNodes = baseStore.syllabusNodes ? { ...baseStore.syllabusNodes } : undefined;
+  let futureCollectionsAddedOrUpdated = false;
+  if (pkg.syllabus_nodes && pkg.syllabus_nodes.length > 0) {
+    nextSyllabusNodes = nextSyllabusNodes ?? {};
+    for (const node of pkg.syllabus_nodes) {
+      if (JSON.stringify(nextSyllabusNodes[node.id]) !== JSON.stringify(node)) {
+        nextSyllabusNodes[node.id] = node;
+        futureCollectionsAddedOrUpdated = true;
+      }
+    }
+  }
+  let nextQuestions = baseStore.questions ? { ...baseStore.questions } : undefined;
+  if (pkg.questions && pkg.questions.length > 0) {
+    nextQuestions = nextQuestions ?? {};
+    for (const q of pkg.questions) {
+      if (JSON.stringify(nextQuestions[q.id]) !== JSON.stringify(q)) {
+        nextQuestions[q.id] = q;
+        futureCollectionsAddedOrUpdated = true;
+      }
+    }
+  }
+  let nextCases = baseStore.cases ? { ...baseStore.cases } : undefined;
+  if (pkg.cases && pkg.cases.length > 0) {
+    nextCases = nextCases ?? {};
+    for (const c of pkg.cases) {
+      if (JSON.stringify(nextCases[c.id]) !== JSON.stringify(c)) {
+        nextCases[c.id] = c;
+        futureCollectionsAddedOrUpdated = true;
+      }
+    }
+  }
+
   const isIdempotent =
     Boolean(existingPkg) &&
     addedCards === 0 &&
     updatedCards === 0 &&
     addedFacts === 0 &&
     updatedFacts === 0 &&
-    revokedCards === 0;
+    revokedCards === 0 &&
+    !futureCollectionsAddedOrUpdated;
 
   return {
     ok: true,
@@ -1415,6 +1455,9 @@ export function mergeExternalKnowledgePackage(
       sources: nextSources,
       facts: nextFacts,
       feedbacks: baseStore.feedbacks,
+      ...(nextSyllabusNodes ? { syllabusNodes: nextSyllabusNodes } : {}),
+      ...(nextQuestions ? { questions: nextQuestions } : {}),
+      ...(nextCases ? { cases: nextCases } : {}),
     },
     nextActiveSession,
     summary: {

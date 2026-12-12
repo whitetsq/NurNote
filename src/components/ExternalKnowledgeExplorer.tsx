@@ -1,28 +1,20 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  AlertTriangle,
   ArrowLeft,
   ArrowUpRight,
   BookOpen,
-  CheckCircle2,
   ChevronRight,
-  Database,
-  Download,
   ExternalLink,
   Flag,
   Layers,
-  Loader2,
   PauseCircle,
   PlayCircle,
   Search,
   ShieldAlert,
-  Upload,
+  SlidersHorizontal,
   X,
 } from 'lucide-react';
-import type {
-  ExternalPackageImportResult,
-  FeedbackSubmitResult,
-} from '../hooks/useStudyStore';
+import type { FeedbackSubmitResult } from '../hooks/useStudyStore';
 import type {
   ExternalKnowledgeStore,
   StudyFlashcard,
@@ -33,30 +25,26 @@ import {
   formatLifecycleStatusLabel,
   formatReleaseStatusLabel,
   formatReviewStatusLabel,
-  getControlledKnowledgePackUrl,
   getExternalUpstreamCardId,
   getRelatedExternalKnowledge,
   isCardRevoked,
   isProductionReleaseBlocked,
   type ExternalCandidatePointGroup,
 } from '../utils/externalKnowledge';
-import { SHA256_INTEGRITY_DISCLAIMER } from '../utils/canonicalSha256';
 import { isCardDue } from '../utils/fsrsEngine';
 import {
   formatStorageBytes,
-  MAX_EXTERNAL_IMPORT_BYTES,
   type StorageUsageSnapshot,
 } from '../utils/studyStorage';
-import { KnowledgeFeedbackModal, triggerJsonDownload } from './KnowledgeFeedbackModal';
+import { KnowledgeFeedbackModal } from './KnowledgeFeedbackModal';
 
 interface ExternalKnowledgeExplorerProps {
   externalKnowledge: ExternalKnowledgeStore;
   cards: StudyFlashcard[];
   storageUsage?: StorageUsageSnapshot;
+  initialSection?: string | null;
+  initialChapter?: string | null;
   initialCandidateId?: string | null;
-  onImportExternalJson: (
-    rawText: string
-  ) => ExternalPackageImportResult | Promise<ExternalPackageImportResult>;
   onSetCardSuspended: (cardId: string, suspended: boolean, reason?: string) => void;
   onSubmitFeedback: (input: {
     cardId: string;
@@ -70,30 +58,25 @@ interface ExternalKnowledgeExplorerProps {
     candidateId?: string;
     deckMode?: 'due' | 'all' | 'suspended';
   }) => void;
+  onOpenAdvancedSettings?: () => void;
 }
 
 export const ExternalKnowledgeExplorer: React.FC<ExternalKnowledgeExplorerProps> = ({
   externalKnowledge,
   cards,
   storageUsage,
+  initialSection = null,
+  initialChapter = null,
   initialCandidateId = null,
-  onImportExternalJson,
   onSetCardSuspended,
   onSubmitFeedback,
   onExportFeedbackJson,
   onStartExternalReview,
+  onOpenAdvancedSettings,
 }) => {
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const controlledPackUrl = getControlledKnowledgePackUrl();
-  const [importingSample, setImportingSample] = useState(false);
-  const [importBanner, setImportBanner] = useState<{
-    type: 'ok' | 'err';
-    text: string;
-  } | null>(null);
-
   const [query, setQuery] = useState('');
-  const [sectionFilter, setSectionFilter] = useState<string>('全部学科');
-  const [chapterFilter, setChapterFilter] = useState<string>('全部章节');
+  const [sectionFilter, setSectionFilter] = useState<string>(initialSection || '全部学科');
+  const [chapterFilter, setChapterFilter] = useState<string>(initialChapter || '全部章节');
   const [statusFilter, setStatusFilter] = useState<
     'all' | 'due' | 'relearn' | 'suspended' | 'revoked'
   >('all');
@@ -103,6 +86,19 @@ export const ExternalKnowledgeExplorer: React.FC<ExternalKnowledgeExplorerProps>
   const [mobileShowDetail, setMobileShowDetail] = useState(Boolean(initialCandidateId));
   const [feedbackCard, setFeedbackCard] = useState<StudyFlashcard | null>(null);
   const [expandedDiffs, setExpandedDiffs] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (initialSection) {
+      setSectionFilter(initialSection);
+    }
+    if (initialChapter) {
+      setChapterFilter(initialChapter);
+    }
+    if (initialCandidateId) {
+      setSelectedCandidateId(initialCandidateId);
+      setMobileShowDetail(true);
+    }
+  }, [initialSection, initialChapter, initialCandidateId]);
 
   const now = new Date();
   const externalCards = useMemo(
@@ -133,6 +129,11 @@ export const ExternalKnowledgeExplorer: React.FC<ExternalKnowledgeExplorerProps>
     () => buildExternalTaxonomy(externalKnowledge.facts, externalCards, now),
     [externalKnowledge.facts, externalCards, now]
   );
+
+  const activeSectionDueCount = useMemo(() => {
+    if (sectionFilter === '全部学科') return dueExternalCount;
+    return taxonomy.find((sec) => sec.section === sectionFilter)?.dueCount ?? 0;
+  }, [taxonomy, sectionFilter, dueExternalCount]);
 
   const latestPackage = externalKnowledge.packages[0] ?? null;
   const totalFacts = Object.keys(externalKnowledge.facts).length;
@@ -227,154 +228,69 @@ export const ExternalKnowledgeExplorer: React.FC<ExternalKnowledgeExplorerProps>
     return relatedGroups;
   }, [activeCandidate, externalKnowledge.facts, externalCards]);
 
-  const handleImportResult = (res: ExternalPackageImportResult) => {
-    if (!res.ok) {
-      setImportBanner({ type: 'err', text: res.error });
-      return;
-    }
-    const s = res.summary;
-    if (s.idempotent) {
-      setImportBanner({
-        type: 'ok',
-        text: `幂等导入校验通过（${s.packageId} · ${s.schemaVersion} · SHA-256 已验）：内容与本地一致，保留全部 ${s.unchangedCards} 张卡片与 FSRS 学习历史，未重复写入。`,
-      });
-      return;
-    }
-    const extras: string[] = [];
-    if (s.relearnFlaggedCards > 0) extras.push(`${s.relearnFlaggedCards} 张答案实质修订待重学`);
-    if (s.revokedCards > 0) extras.push(`${s.revokedCards} 张已撤回移出队列`);
-    const extraText = extras.length > 0 ? `（${extras.join('，')}）` : '';
-    const detail = s.isUpdate
-      ? `增量更新完成（${s.packageId} · ${s.schemaVersion} · SHA-256 完整性已验）：新增 ${s.addedCards} 张卡、更新 ${s.updatedCards} 张卡、保持 ${s.unchangedCards} 张卡不变${extraText}，原有 FSRS 学习进度与暂停/收藏/反馈状态已完整保留。`
-      : `导入完成（${s.packageId} · ${s.schemaVersion} · SHA-256 完整性已验）：已接入 ${s.addedFacts} 条知识事实、${s.addedCards} 张学习卡片、${s.distinctCandidateIds} 个候选考点、${s.totalSources} 个来源证据${extraText}。`;
-    setImportBanner({ type: 'ok', text: detail });
-  };
-
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setImportBanner(null);
-    if (file.size > MAX_EXTERNAL_IMPORT_BYTES) {
-      setImportBanner({
-        type: 'err',
-        text: `所选文件体积 ${formatStorageBytes(file.size)} 超过单次导入上限（${formatStorageBytes(MAX_EXTERNAL_IMPORT_BYTES)}），请拆分后导入。`,
-      });
-      if (fileInputRef.current) fileInputRef.current.value = '';
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = async () => {
-      const text = typeof reader.result === 'string' ? reader.result : '';
-      const result = await onImportExternalJson(text);
-      handleImportResult(result);
-      if (fileInputRef.current) fileInputRef.current.value = '';
-    };
-    reader.readAsText(file);
-  };
-
-  const handleLoadControlledPack = async () => {
-    if (!controlledPackUrl) return;
-    setImportBanner(null);
-    setImportingSample(true);
-    try {
-      const res = await fetch(controlledPackUrl, { cache: 'no-store' });
-      if (!res.ok) {
-        throw new Error(`无法读取受控分发知识包（HTTP ${res.status}）`);
-      }
-      const rawText = await res.text();
-      const result = await onImportExternalJson(rawText);
-      handleImportResult(result);
-    } catch (err) {
-      setImportBanner({
-        type: 'err',
-        text: err instanceof Error ? err.message : '加载受控分发知识包失败，请改用本地 JSON 导入。',
-      });
-    } finally {
-      setImportingSample(false);
-    }
-  };
-
-  const handleDownloadAllFeedback = () => {
-    const json = onExportFeedbackJson();
-    const today = new Date().toISOString().slice(0, 10);
-    triggerJsonDownload(json, `nurnote-feedback-${today}.json`);
-    setImportBanner({
-      type: 'ok',
-      text: `已导出 ${externalKnowledge.feedbacks.length} 条结构化反馈 JSON（nurnote-feedback-${today}.json）。`,
-    });
-  };
-
   return (
-    <div className="space-y-5">
-      {/* Hidden JSON package file input */}
-      <input
-        ref={fileInputRef}
-        id="external-knowledge-json-input"
-        type="file"
-        accept=".json,application/json"
-        onChange={handleFileChange}
-        className="sr-only"
-      />
-
-      {/* Private Beta Status, Governance Notice & Import Controls */}
-      <section className="rounded-2xl bg-white dark:bg-[#131C21] border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-4">
-        <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-3">
+    <div className="space-y-4 sm:space-y-5">
+      {/* Chapter Knowledge Header & Learner Actions */}
+      <section className="rounded-2xl bg-white dark:bg-[#131C21] border border-slate-200/80 dark:border-slate-800 p-4 sm:p-5 space-y-3">
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
           <div className="space-y-1 min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-50">
-                外部知识库 · 私有试学版
-              </h2>
-              <span className="text-xs font-semibold text-amber-800 dark:text-amber-300 bg-amber-100/90 dark:bg-amber-950/60 border border-amber-300/80 dark:border-amber-800 px-2 py-0.5 rounded-md">
-                正式发布阻断 (blocked)
-              </span>
-              <span className="text-xs font-medium text-rose-700 dark:text-rose-300">
-                不用于临床决策
+            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+              <h1 className="text-[17px] sm:text-lg font-bold tracking-tight text-slate-900 dark:text-slate-50">
+                章节知识库
+              </h1>
+              <span className="text-xs font-medium text-amber-800 dark:text-amber-300">
+                私有试学版
+                {latestPackage && isProductionReleaseBlocked(latestPackage.production_release_status)
+                  ? ` · ${formatReleaseStatusLabel(latestPackage.production_release_status)}`
+                  : ''}{' '}
+                · 不用于临床决策
               </span>
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-              {latestPackage
-                ? latestPackage.notice
-                : '支持导入由上游独立维护的 NurNote JSON 知识库数据包，保留稳定 ID、来源证据、版本哈希与增量更新能力，不覆盖原有用户数据。'}
+            <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums leading-relaxed">
+              {totalFacts > 0
+                ? `${taxonomy.length} 临床学科 · ${totalCandidates} 个考点 · ${totalFacts} 条知识事实 · ${totalSources} 个来源证据`
+                : '按学科、章节与考点组织护理备考知识，支持来源追溯与卡片纠错。'}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#0E746D] text-white text-xs font-semibold hover:bg-[#0B5E58] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
-            >
-              <Upload className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>导入 / 增量更新本地 JSON</span>
-            </button>
-            {controlledPackUrl && (
+            {totalFacts > 0 && (
               <button
                 type="button"
-                onClick={handleLoadControlledPack}
-                disabled={importingSample}
-                className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[#CBE0DD] dark:border-[#1E3B40] bg-[#EEF5F4] dark:bg-[#132629] text-[#0E746D] dark:text-[#5EEAD4] text-xs font-semibold hover:bg-[#E0EFED] dark:hover:bg-[#173135] disabled:opacity-60 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+                onClick={() =>
+                  onStartExternalReview({
+                    section: sectionFilter !== '全部学科' ? sectionFilter : undefined,
+                    deckMode: activeSectionDueCount > 0 ? 'due' : 'all',
+                  })
+                }
+                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#0E746D] text-white text-xs font-semibold hover:bg-[#0B5E58] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
               >
-                {importingSample ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />
-                ) : (
-                  <Database className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                )}
-                <span>从受控分发地址同步</span>
+                <BookOpen className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  {sectionFilter !== '全部学科' ? `刷${sectionFilter}` : '刷章节记忆卡'}
+                  {activeSectionDueCount > 0 ? ` (${activeSectionDueCount} 到期)` : ''}
+                </span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={handleDownloadAllFeedback}
-              disabled={externalKnowledge.feedbacks.length === 0}
-              className="min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-45 inline-flex items-center gap-1.5 whitespace-nowrap"
-            >
-              <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>导出反馈 JSON ({externalKnowledge.feedbacks.length})</span>
-            </button>
+            {onOpenAdvancedSettings && (
+              <button
+                type="button"
+                onClick={onOpenAdvancedSettings}
+                className="min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  维护与反馈导出
+                  {externalKnowledge.feedbacks.length > 0
+                    ? ` (${externalKnowledge.feedbacks.length})`
+                    : ''}
+                </span>
+              </button>
+            )}
           </div>
         </div>
 
-        {/* Local Storage Capacity Warning / Quiet Meter */}
+        {/* Local Storage Capacity Warning (only shown if nearing capacity) */}
         {storageUsage && storageUsage.level !== 'ok' && (
           <div
             role="alert"
@@ -390,138 +306,34 @@ export const ExternalKnowledgeExplorer: React.FC<ExternalKnowledgeExplorerProps>
             </span>
           </div>
         )}
-
-        {/* Import / Export Status Feedback */}
-        {importBanner && (
-          <div
-            role={importBanner.type === 'err' ? 'alert' : 'status'}
-            className={`rounded-xl px-3.5 py-2.5 text-xs font-medium flex items-start justify-between gap-2 ${
-              importBanner.type === 'err'
-                ? 'bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-rose-800 dark:text-rose-200'
-                : 'bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-200'
-            }`}
-          >
-            <div className="flex items-start gap-2 leading-relaxed">
-              {importBanner.type === 'err' ? (
-                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-              ) : (
-                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-              )}
-              <span>{importBanner.text}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setImportBanner(null)}
-              aria-label="关闭导入提示"
-              className="shrink-0 opacity-70 hover:opacity-100"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
-
-        {/* Package Summary Metadata Row */}
-        {latestPackage && (
-          <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-600 dark:text-slate-300 tabular-nums">
-              <span>
-                数据包：<strong className="font-mono-num text-slate-900 dark:text-slate-100">{latestPackage.package_id}</strong>
-              </span>
-              <span>·</span>
-              <span className="font-mono-num">{latestPackage.schema_version}</span>
-              <span>·</span>
-              <span>
-                事实 <strong className="font-mono-num text-slate-900 dark:text-slate-100">{totalFacts}</strong> · 卡片{' '}
-                <strong className="font-mono-num text-slate-900 dark:text-slate-100">{externalCards.length}</strong> · 候选考点{' '}
-                <strong className="font-mono-num text-slate-900 dark:text-slate-100">{totalCandidates}</strong> · 来源{' '}
-                <strong className="font-mono-num text-slate-900 dark:text-slate-100">{totalSources}</strong>
-              </span>
-              {(latestPackage.verified_sha256 || latestPackage.package_sha256) && (
-                <>
-                  <span>·</span>
-                  <span
-                    className="font-mono-num text-emerald-700 dark:text-emerald-400"
-                    title={latestPackage.integrity_note ?? SHA256_INTEGRITY_DISCLAIMER}
-                  >
-                    SHA-256 已验:{(latestPackage.verified_sha256 ?? latestPackage.package_sha256 ?? '').slice(0, 10)}
-                    （仅完整性校验）
-                  </span>
-                </>
-              )}
-              {storageUsage && (
-                <>
-                  <span>·</span>
-                  <span className="font-mono-num text-slate-400">
-                    {storageUsage.backend === 'indexeddb' ? 'IndexedDB' : 'LocalStorage'} 已用{' '}
-                    {formatStorageBytes(storageUsage.usedBytes)}/{formatStorageBytes(storageUsage.hardLimitBytes)}
-                  </span>
-                </>
-              )}
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() =>
-                  onStartExternalReview({
-                    section: sectionFilter !== '全部学科' ? sectionFilter : undefined,
-                    deckMode: dueExternalCount > 0 ? 'due' : 'all',
-                  })
-                }
-                className="min-h-[36px] px-3 rounded-lg bg-[#0E746D] text-white text-xs font-semibold hover:bg-[#0B5E58] inline-flex items-center gap-1 whitespace-nowrap"
-              >
-                <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>
-                  去刷外置卡{dueExternalCount > 0 ? ` (${dueExternalCount} 到期)` : ''}
-                </span>
-              </button>
-            </div>
-          </div>
-        )}
       </section>
 
-      {/* Empty State when no external package imported yet */}
+      {/* Empty State for public builds without bundled private knowledge */}
       {totalFacts === 0 ? (
         <section className="rounded-3xl bg-white dark:bg-[#131C21] border border-dashed border-slate-300 dark:border-slate-700 p-8 sm:p-10 text-center space-y-4">
           <div className="mx-auto w-12 h-12 rounded-2xl bg-[#EEF5F4] dark:bg-[#132629] text-[#0E746D] dark:text-[#5EEAD4] flex items-center justify-center">
             <Layers className="w-6 h-6" aria-hidden="true" />
           </div>
           <div className="space-y-1.5 max-w-lg mx-auto">
-            <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
-              尚未导入外部知识库数据包
-            </h3>
+            <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
+              当前环境尚未预装章节知识库
+            </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-              私有试学知识包已与公开代码仓库分离，请通过本地 JSON 文件导入（单包上限 {formatStorageBytes(MAX_EXTERNAL_IMPORT_BYTES)}）。导入前将重算规范化 JSON 的 SHA-256 校验文件完整性，并校验 fact/card revision 与独立命名空间。
-            </p>
-            <p className="text-[11px] text-slate-400 dark:text-slate-500">
-              {SHA256_INTEGRITY_DISCLAIMER}
+              私有试学安装包默认自动内置全部章节知识。当前为公开构建环境，如需维护导入本地 JSON 知识包，请前往「设置 → 高级设置」。
             </p>
           </div>
-          <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="min-h-[44px] px-5 py-2 rounded-xl bg-[#0E746D] text-white text-xs font-semibold hover:bg-[#0B5E58] inline-flex items-center gap-2"
-            >
-              <Upload className="w-4 h-4" aria-hidden="true" />
-              <span>从本地选择 JSON 知识包</span>
-            </button>
-            {controlledPackUrl && (
+          {onOpenAdvancedSettings && (
+            <div className="flex items-center justify-center pt-1">
               <button
                 type="button"
-                onClick={handleLoadControlledPack}
-                disabled={importingSample}
-                className="min-h-[44px] px-5 py-2 rounded-xl border border-[#CBE0DD] dark:border-[#1E3B40] text-[#0E746D] dark:text-[#5EEAD4] text-xs font-semibold hover:bg-[#EEF5F4] dark:hover:bg-[#132629] inline-flex items-center gap-2"
+                onClick={onOpenAdvancedSettings}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-[#0E746D] text-white text-xs font-semibold hover:bg-[#0B5E58] inline-flex items-center gap-1.5"
               >
-                {importingSample ? (
-                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                ) : (
-                  <Database className="w-4 h-4" aria-hidden="true" />
-                )}
-                <span>从受控分发地址同步</span>
+                <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
+                <span>打开高级设置维护知识包</span>
               </button>
-            )}
-          </div>
+            </div>
+          )}
         </section>
       ) : (
         <>
@@ -702,14 +514,14 @@ export const ExternalKnowledgeExplorer: React.FC<ExternalKnowledgeExplorerProps>
                         }`}
                       >
                         <div className="min-w-0 space-y-1">
-                          <p className="text-[11px] text-[#0E746D] dark:text-[#5EEAD4] font-medium truncate">
+                          <p className="text-xs text-[#0E746D] dark:text-[#5EEAD4] font-medium truncate">
                             {cand.section} · {cand.chapter}
                           </p>
                           <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 leading-snug">
                             {cand.topic} — {cand.aspect}
                           </p>
-                          <p className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
-                            <span>大纲要求：{cand.requirement}</span>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 tabular-nums">
+                            <span>要求：{cand.requirement}</span>
                             <span>·</span>
                             <span>{cand.facts.length} 条事实</span>
                             {cand.dueCount > 0 && (
@@ -799,7 +611,7 @@ export const ExternalKnowledgeExplorer: React.FC<ExternalKnowledgeExplorerProps>
                         <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
                       </button>
                     </div>
-                    <h3 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-50 leading-snug">
+                    <h3 className="text-[16px] sm:text-lg font-bold text-slate-900 dark:text-slate-50 leading-snug">
                       {activeCandidate.topic} · {activeCandidate.aspect}
                     </h3>
                     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
@@ -1029,7 +841,7 @@ export const ExternalKnowledgeExplorer: React.FC<ExternalKnowledgeExplorerProps>
 
                           {/* Source Evidence Provenance */}
                           <div className="pt-2.5 border-t border-slate-200/70 dark:border-slate-800 space-y-2">
-                            <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                            <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                               来源与证据引用（{fact.evidence_refs.length} 条）
                             </p>
                             <div className="space-y-1.5">
