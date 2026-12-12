@@ -39,22 +39,21 @@ NODE_ENV=production npx tsx server.ts
 
 ---
 
-## 二、GitHub Release 自动编译签名安卓 APK
+## 二、Android 正式版在本机签名
 
-1. 在 GitHub 仓库 **Settings → Secrets and variables → Actions** 配置：
-   - `VITE_API_BASE_URL`：你的后端 **HTTPS** 地址（末尾不要加 `/`）
-   - `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`
-2. 正式发版流程：
-   ```bash
-   git tag v1.0.2
-   git push origin v1.0.2
-   ```
-3. CI 会自动执行：
-   - `npm run lint`（TypeScript 类型检查）与 `npm test`（单元测试）
-   - HTTPS-only 生产构建与 Release 签名（Tag 和手动工作流都要求正式密钥，缺失时中止）
-   - `apksigner verify` 证书验签与生成 `.apk.sha256` 校验文件，一并发布到 GitHub Release。
+2026-12-13 起，正式版使用独立的 PKCS12 密钥库，别名为 `nurnote-release`。正式包名为 `com.nurnote.app`。签名前核对 `scripts/check-release-signer.mjs` 固定的公开证书指纹。不要拿试学版 APK 或试学密钥替代正式版。
 
-工作流先编译未签名 APK，再用临时密钥库签名。只有包名、非调试标志、v2 签名和单个正式证书指纹通过检查才输出产物。首次正式分发前，用隔离环境从加密备份恢复密钥库，使用 `keytool -list -v -keystore <恢复副本> -alias <别名>` 交互输入密码，比对证书 SHA-256 与 `scripts/check-release-signer.mjs`，再手动构建验签。密钥库与恢复密码分开保管。若密码曾公开，先更换密码并同步更新 Secrets，核查私钥是否泄露。不要直接替换已分发应用的签名身份。
+在可信的 Windows 工作站用 PowerShell 7、Java 21 和 Android Build Tools 35.0.0 构建。使用公开模式的 Web 产物，在独立 Capacitor 工程中按正式工作流执行同步、版本配置和 `assembleRelease`。设定唯一递增的 versionCode 和三段数字版本号。确认没有私有文件，核对 API 地址、测试和版本号后再执行本地签名。
+
+```powershell
+./scripts/sign-local.ps1 -UnsignedApk ./android/app/build/outputs/apk/release/app-release-unsigned.apk
+```
+
+脚本校验包名、调试标记、空知识模块和正式证书，生成本地 APK 与 SHA-256 文件。已有同名产物时会停止。若构建工具更改了空模块格式，先核对产物再更新校验。脚本不会上传或发布。
+
+- 当前工作站的签名文件由 Windows 账户权限保护。口令由当前用户的 DPAPI 加密，不能把该文件当作跨机器恢复凭据。
+- 加密的密钥库与独立恢复凭据分开保管。迁移系统前应另做一份用独立密码保护的离线副本。连接离线存储后运行 `./scripts/export-signing-backup.ps1 -Destination E:\`（盘符按实际情况修改），按提示输入新的高强度密码并另行保存。取得该副本后，使用 `-KeyStore <副本路径> -PromptForPassword` 交互验签，不能将密码传到命令行或日志。
+- 仓库仍保留可选的 GitHub Release 工作流。当前未托管正式签名 Secrets，推送版本标签和手动触发均不能完成云端签名。普通 main 推送只走 CI，不发布 APK。
 
 ## 本地私有试学版
 
