@@ -52,7 +52,7 @@ import {
   type PersistedState,
 } from '../utils/studyMigration';
 import type { StorageUsageSnapshot } from '../utils/studyStorage';
-import { getTodayDateKey, updateStreakOnActivity } from '../utils/studyStats';
+import { dailyForDate, getTodayDateKey, updateStreakOnActivity } from '../utils/studyStats';
 
 export type { PersistedState, ExternalPackageMergeSummary, StorageUsageSnapshot };
 
@@ -68,19 +68,13 @@ export type FeedbackSubmitResult =
   | { ok: true; feedbackId: string; cardPaused: boolean }
   | { ok: false; error: string };
 
-function getDefaultExamDate(): string {
-  const now = new Date();
-  const year = now.getMonth() >= 4 ? now.getFullYear() + 1 : now.getFullYear();
-  return `${year}-04-18`;
-}
-
 export function createDefaultState(): PersistedState {
   const todayKey = getTodayDateKey();
   return {
     seededVersion: CURRENT_SEED_VERSION,
     profile: {
       examTrack: 'junior',
-      examDate: getDefaultExamDate(),
+      examDate: '',
       shiftMode: 'day',
       streakDays: 0,
       lastActiveDate: '',
@@ -244,6 +238,24 @@ export function useStudyStore() {
       cancelled = true;
     };
   }, [state, corruptBackupRaw, storageHydrated, storageAdapter]);
+
+  // A shift can span midnight without a page reload.
+  useEffect(() => {
+    if (!storageHydrated || corruptBackupRaw !== null) return;
+    const refresh = () => {
+      const day = getTodayDateKey();
+      setState(prev => prev.daily.dateKey === day ? prev : {
+        ...prev, daily: dailyForDate(prev.daily, day),
+      });
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 60000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [storageHydrated, corruptBackupRaw]);
 
   // Sync dark mode class on <html>
   useEffect(() => {
@@ -443,9 +455,13 @@ export function useStudyStore() {
 
   // === Timed Micro-Session Actions ===
   const startTimedSession = useCallback(
-    (durationMin: MicroSessionMinutes): ActiveReviewSession | null => {
+    (durationMin: MicroSessionMinutes, topic?: {section: string; chapter: string}): ActiveReviewSession | null => {
       const now = new Date();
-      const queue = buildTimedReviewQueue(state.cards, durationMin, now);
+      const pool = topic ? state.cards.filter(card => {
+        const path = card.externalMeta?.candidatePath;
+        return path?.[0] === topic.section && path[1] === topic.chapter;
+      }) : state.cards;
+      const queue = buildTimedReviewQueue(pool, durationMin, now);
       if (queue.length === 0) return null;
       const session: ActiveReviewSession = {
         durationMin,
@@ -490,6 +506,7 @@ export function useStudyStore() {
         }
         return reviewed;
       });
+      const daily = dailyForDate(prev.daily, todayKey);
       const streakUpdate = updateStreakOnActivity(
         prev.profile.streakDays,
         prev.profile.lastActiveDate,
@@ -504,9 +521,8 @@ export function useStudyStore() {
         activeSession: nextSession,
         profile: { ...prev.profile, ...streakUpdate },
         daily: {
-          ...prev.daily,
-          dateKey: todayKey,
-          cardsReviewed: prev.daily.cardsReviewed + 1,
+          ...daily,
+          cardsReviewed: daily.cardsReviewed + 1,
         },
       };
     });
@@ -811,6 +827,7 @@ export function useStudyStore() {
         createdAt: now.toISOString(),
       };
       setState((prev) => {
+        const daily = dailyForDate(prev.daily, todayKey);
         const streakUpdate = updateStreakOnActivity(
           prev.profile.streakDays,
           prev.profile.lastActiveDate,
@@ -821,9 +838,8 @@ export function useStudyStore() {
           mistakes: [created, ...prev.mistakes],
           profile: { ...prev.profile, ...streakUpdate },
           daily: {
-            ...prev.daily,
-            dateKey: todayKey,
-            mistakesAnalyzed: prev.daily.mistakesAnalyzed + 1,
+            ...daily,
+            mistakesAnalyzed: daily.mistakesAnalyzed + 1,
           },
         };
       });
@@ -903,6 +919,7 @@ export function useStudyStore() {
   const recordCaseCompleted = useCallback(() => {
     const todayKey = getTodayDateKey();
     setState((prev) => {
+      const daily = dailyForDate(prev.daily, todayKey);
       const streakUpdate = updateStreakOnActivity(
         prev.profile.streakDays,
         prev.profile.lastActiveDate,
@@ -912,9 +929,8 @@ export function useStudyStore() {
         ...prev,
         profile: { ...prev.profile, ...streakUpdate },
         daily: {
-          ...prev.daily,
-          dateKey: todayKey,
-          casesCompleted: prev.daily.casesCompleted + 1,
+          ...daily,
+          casesCompleted: daily.casesCompleted + 1,
         },
       };
     });
@@ -938,6 +954,7 @@ export function useStudyStore() {
     const todayKey = getTodayDateKey();
     setState((prev) => {
       const already = prev.podcasts.find((p) => p.id === episodeId)?.listened;
+      const daily = dailyForDate(prev.daily, todayKey);
       const streakUpdate = updateStreakOnActivity(
         prev.profile.streakDays,
         prev.profile.lastActiveDate,
@@ -950,11 +967,10 @@ export function useStudyStore() {
         ),
         profile: { ...prev.profile, ...streakUpdate },
         daily: {
-          ...prev.daily,
-          dateKey: todayKey,
+          ...daily,
           podcastsListened: already
-            ? prev.daily.podcastsListened
-            : prev.daily.podcastsListened + 1,
+            ? daily.podcastsListened
+            : daily.podcastsListened + 1,
         },
       };
     });

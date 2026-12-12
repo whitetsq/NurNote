@@ -8,7 +8,8 @@ import { StudyBackupSchema, PersistedStateSchema } from '../schemas/aiSchemas';
 import { applyBundledKnowledgePackage } from './bundledKnowledge';
 import { computeExternalPackageSha256 } from './canonicalSha256';
 import { createKnowledgeFeedbackRecord } from './externalKnowledge';
-import { reviewFlashcard } from './fsrsEngine';
+import { buildTimedReviewQueue } from './knowledgeSearch';
+import { canAutoReview, reviewFlashcard } from './fsrsEngine';
 import { migrateStudyState } from './studyMigration';
 
 const LOCAL_PRIVATE_BETA_V01_PATH = path.resolve(
@@ -171,6 +172,10 @@ if (process.env.NURNOTE_PRIVATE_TEST === '1') test('built-in bootstrap: upgradin
   for (const state of [fresh.nextState, upgrade.nextState, restored]) {
     const cards = state.cards.filter(c => c.source === 'external-pack');
     assert.equal(cards.length, 200);
+    assert.equal(cards.filter(c => !c.suspended && !canAutoReview(c)).length, 5);
+    const short = buildTimedReviewQueue(cards, 1);
+    assert.equal(new Set(short.map(c => c.externalMeta?.candidateId)).size, 3);
+    assert.ok(short.every(canAutoReview));
     assert.equal(new Set(cards.map(c => c.externalMeta?.candidateId)).size, 75);
     assert.deepEqual(['基础知识', '相关专业知识', '专业知识', '专业实践能力'].map(
       subject => cards.filter(c => c.subject === subject).length), [80, 23, 71, 26]);

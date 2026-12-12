@@ -275,6 +275,7 @@ export function searchAllStudyItems(
   // 2. Flashcards not already covered by top dictionary entry hits
   const matchedEntryIds = new Set(dictMatches.map((m) => m.entry.id));
   for (const card of filterFlashcardsByQuery(cards, rawQuery)) {
+    if (card.suspended || isFlashcardRevoked(card)) continue;
     if (card.knowledgeEntryId && matchedEntryIds.has(card.knowledgeEntryId)) continue;
     hits.push({
       kind: 'card',
@@ -332,35 +333,29 @@ export function parseClozeSegments(text: string): ClozeSegment[] {
   return segments;
 }
 
-/**
- * Build a timed micro-review card queue (approx 1 min = 3 cards, 3 min = 8 cards, 5 min = 15 cards).
- * Prioritizes due & lapsed cards first; if fewer due cards exist than target, fills remaining from least-reviewed cards.
- */
+// Keep FSRS priority for scheduled reviews. Vary new prompts within the
+// remaining budget, with no automatic early review of future cards.
 export function buildTimedReviewQueue(
   cards: StudyFlashcard[],
   durationMin: MicroSessionMinutes,
   now: Date = new Date()
 ): StudyFlashcard[] {
-  const activeCards = cards.filter((c) => !c.suspended && !isFlashcardRevoked(c));
-  const preset =
-    MICRO_SESSION_PRESETS.find((p) => p.minutes === durationMin) ?? MICRO_SESSION_PRESETS[1];
-  const limit = Math.min(preset.cardLimit, activeCards.length);
-  if (limit === 0) return [];
-
-  const due = getDueCards(activeCards, now);
-  if (due.length >= limit) {
-    return due.slice(0, limit);
+  const limit = MICRO_SESSION_PRESETS.find(p => p.minutes === durationMin)!.cardLimit;
+  const due = getDueCards(cards, now);
+  const picked = due.filter(c => c.fsrs.reps > 0 || c.externalMeta?.needsRelearn).slice(0, limit);
+  const seen = new Set(picked.map(c => c.externalMeta?.candidateId ?? c.id));
+  const deferred: StudyFlashcard[] = [];
+  for (const card of due) {
+    if (picked.length === limit) break;
+    if (card.fsrs.reps || card.externalMeta?.needsRelearn) continue;
+    const key = card.externalMeta?.candidateId ?? card.id;
+    if (seen.has(key)) deferred.push(card);
+    else {
+      picked.push(card);
+      seen.add(key);
+    }
   }
-
-  const pickedIds = new Set(due.map((c) => c.id));
-  const extras = activeCards
-    .filter((c) => !pickedIds.has(c.id))
-    .sort((a, b) => {
-      if (a.fsrs.reps !== b.fsrs.reps) return a.fsrs.reps - b.fsrs.reps;
-      return new Date(a.fsrs.due).getTime() - new Date(b.fsrs.due).getTime();
-    });
-
-  return [...due, ...extras].slice(0, limit);
+  return picked.concat(deferred.slice(0, limit - picked.length));
 }
 
 /**

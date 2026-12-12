@@ -23,7 +23,7 @@ import {
   SHA256_INTEGRITY_DISCLAIMER,
   verifyExternalPackageIntegrity,
 } from './canonicalSha256';
-import { createStudyFlashcard, isCardDue } from './fsrsEngine';
+import { canAutoReview, createStudyFlashcard, isCardDue } from './fsrsEngine';
 import {
   estimateUtf8Bytes,
   formatStorageBytes,
@@ -327,23 +327,13 @@ export function formatReviewStatusLabel(status: string): string {
   if (status === 'assistant_source_window_checked_independent_review_pending') {
     return '待独立专业审核';
   }
-  if (status.includes('pending')) {
-    return '待审核';
-  }
-  if (status.includes('verified') || status.includes('approved')) {
-    return '已审核';
-  }
-  return status;
+  if (status === 'verified' || status === 'approved') return '已审核';
+  return '待审核';
 }
 
 export function formatExamAlignmentLabel(alignment: string): string {
-  if (alignment === 'candidate_not_confirmed') {
-    return '候选考点待确认';
-  }
-  if (alignment.includes('confirmed')) {
-    return '考点已确认';
-  }
-  return alignment;
+  return alignment === 'confirmed' || alignment === 'candidate_confirmed'
+    ? '考点已确认' : '候选考点待确认';
 }
 
 export function formatReleaseStatusLabel(status: string): string {
@@ -679,7 +669,7 @@ function stripUnavailableFromSession(
   cards: StudyFlashcard[]
 ): ActiveReviewSession | null {
   if (!session) return null;
-  const availableIds = new Set(cards.filter((c) => !isCardUnavailableForStudy(c)).map((c) => c.id));
+  const availableIds = new Set(cards.filter(canAutoReview).map((c) => c.id));
   const nextCardIds = session.cardIds.filter((id) => availableIds.has(id));
   const validSet = new Set(nextCardIds);
   const nextCompleted = session.completedIds.filter((id) => validSet.has(id));
@@ -1710,6 +1700,9 @@ export function getRelatedExternalKnowledge(
 
   for (const fact of Object.values(factsRecord)) {
     if (fact.id === factId) continue;
+    const linked = cardByFactId.get(fact.id);
+    if (!linked || !canAutoReview(linked) ||
+        ['paused', 'revoked', 'superseded'].includes(fact.lifecycle_status ?? '')) continue;
     const item: RelatedExternalItem = {
       fact,
       card: cardByFactId.get(fact.id),

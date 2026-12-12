@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { computeSubjectMastery } from './fsrsEngine';
+import { formatExamAlignmentLabel, formatReviewStatusLabel } from './externalKnowledge';
 import { SEED_KNOWLEDGE_ENTRIES } from '../data/knowledgeDictionarySeed';
 import { createSeedFlashcards, SEED_MISTAKES } from '../data/nursingSeed';
 import {
@@ -93,3 +95,21 @@ test('searchAllStudyItems returns unified hits across dictionary entries, custom
   assert.ok(kinds.has('mistake'));
 });
 
+
+test('quick sessions exclude future cards and lookup ignores paused prompts', () => {
+  const now = new Date();
+  const [future, hidden, ready] = createSeedFlashcards(now);
+  future.fsrs.due = new Date(now.getTime() + 3600000).toISOString();
+  hidden.suspended = true;
+  assert.deepEqual(buildTimedReviewQueue([future, hidden, ready], 1, now), [ready]);
+  assert.deepEqual(searchAllStudyItems([], [hidden], [], hidden.front), []);
+  assert.ok(computeSubjectMastery([ready]).every(s => s.masteryPercent === 0));
+});
+
+test('negative or unfamiliar labels never imply approval', () => {
+  for (const status of ['unverified', 'not_approved', 'pending', 'unknown']) {
+    assert.notEqual(formatReviewStatusLabel(status), '已审核');
+  }
+  assert.equal(formatReviewStatusLabel('approved'), '已审核');
+  assert.equal(formatExamAlignmentLabel('unconfirmed'), '候选考点待确认');
+});

@@ -628,12 +628,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs text-slate-500 dark:text-slate-400">
-              复习提醒通知（按需开启）
+              系统通知权限（不自动发送提醒）
             </span>
             {notifStatus === 'granted' ? (
               <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-400">
                 <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>已开启</span>
+                <span>已授权</span>
               </span>
             ) : notifStatus === 'denied' ? (
               <span className="text-xs text-slate-500 dark:text-slate-400">
@@ -649,7 +649,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="min-h-[40px] px-3.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-[#0E746D] hover:text-[#0E746D] dark:hover:text-[#5EEAD4] disabled:opacity-60 inline-flex items-center gap-1.5 whitespace-nowrap"
               >
                 <Bell className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{requestingNotif ? '申请中...' : '开启提醒通知'}</span>
+                <span>{requestingNotif ? '申请中...' : '允许通知'}</span>
               </button>
             )}
           </div>

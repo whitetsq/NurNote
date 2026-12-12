@@ -15,7 +15,6 @@ import { FlashcardView } from './components/FlashcardView';
 import { KnowledgeDictionaryView } from './components/KnowledgeDictionaryView';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import {
-  hasSeenPermissionGuide,
   PermissionGuideModal,
 } from './components/PermissionGuideModal';
 import { PodcastView } from './components/PodcastView';
@@ -32,6 +31,7 @@ import {
   shouldPromptApkUpdate,
   type ReleaseCheckInfo,
 } from './utils/appUpdate';
+import { advanceMicroSession } from './utils/studyMigration';
 import { getDueCards } from './utils/fsrsEngine';
 import {
   getCurrentAppVersion,
@@ -63,7 +63,7 @@ export default function App() {
   const [cardSourceFilterHint, setCardSourceFilterHint] = useState<'all' | 'external' | 'builtin'>('all');
   const [cardExternalSectionHint, setCardExternalSectionHint] = useState<string>('全部学科');
   const [cardCandidateIdHint, setCardCandidateIdHint] = useState<string>('');
-  const [cardSearchHint, setCardSearchHint] = useState('');
+  const [finished, setFinished] = useState<{ count: number; retried: number } | null>(null);
   const [memoryNavNonce, setMemoryNavNonce] = useState(0);
   const [knowledgeModeHint, setKnowledgeModeHint] = useState<'dictionary' | 'external' | null>(null);
   const [knowledgeSectionHint, setKnowledgeSectionHint] = useState<string | null>(null);
@@ -77,8 +77,7 @@ export default function App() {
   const [showAudioDrawer, setShowAudioDrawer] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [settingsOpenAdvanced, setSettingsOpenAdvanced] = useState(false);
-  const [showPermissionGuide, setShowPermissionGuide] = useState(() => !hasSeenPermissionGuide());
-  const [isFirstRunGuide, setIsFirstRunGuide] = useState(() => !hasSeenPermissionGuide());
+  const [showPermissionGuide, setShowPermissionGuide] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<ReleaseCheckInfo | null>(null);
   const [authStatus, setAuthStatus] = useState<AuthStatusPayload | null>(null);
   const [pendingSessionInterrupt, setPendingSessionInterrupt] = useState<{
@@ -152,7 +151,7 @@ export default function App() {
     };
   }, [currentVersion]);
 
-  const dueCount = getDueCards(store.cards).length;
+  const dueCount = getDueCards(store.cards).filter(c => c.fsrs.reps || c.externalMeta?.needsRelearn).length;
   const hasChapterKnowledge = Object.keys(store.externalKnowledge.facts).length > 0;
   const resolvedKnowledgeMode: 'dictionary' | 'external' =
     knowledgeModeHint ?? (hasChapterKnowledge ? 'external' : 'dictionary');
@@ -164,6 +163,7 @@ export default function App() {
   };
 
   const handleNavigateTab = (tab: AppTab) => {
+    setFinished(null);
     if (tab === 'knowledge') {
       setKnowledgeStarredHint(false);
       if (knowledgeModeHint === null && hasChapterKnowledge) {
@@ -231,14 +231,14 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleStartTimedSession = (minutes: MicroSessionMinutes) => {
-    store.startTimedSession(minutes);
+  const handleStartTimedSession = (minutes: MicroSessionMinutes, topic?: { section: string; chapter: string }) => {
+    if (!store.startTimedSession(minutes, topic)) return;
+    setFinished(null);
     setCardSubjectHint('全部');
     setCardDeckModeHint('due');
     setCardSourceFilterHint('all');
     setCardExternalSectionHint('全部学科');
     setCardCandidateIdHint('');
-    setCardSearchHint('');
     setMemoryNavNonce((n) => n + 1);
     setActiveTab('memory');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -252,13 +252,13 @@ export default function App() {
     subject?: NursingSubject,
     deckMode: 'due' | 'all' = 'due'
   ) => {
+    setFinished(null);
     store.clearActiveSession();
     setCardSubjectHint(subject ?? '全部');
     setCardDeckModeHint(deckMode);
     setCardSourceFilterHint('all');
     setCardExternalSectionHint('全部学科');
     setCardCandidateIdHint('');
-    setCardSearchHint('');
     setMemoryNavNonce((n) => n + 1);
     setActiveTab('memory');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -284,13 +284,13 @@ export default function App() {
     candidateId?: string;
     deckMode?: 'due' | 'all' | 'suspended';
   }) => {
+    setFinished(null);
     store.clearActiveSession();
     setCardSubjectHint('全部');
     setCardDeckModeHint(options?.deckMode ?? 'due');
     setCardSourceFilterHint('external');
     setCardExternalSectionHint(options?.section ?? '全部学科');
     setCardCandidateIdHint(options?.candidateId ?? '');
-    setCardSearchHint('');
     setMemoryNavNonce((n) => n + 1);
     setActiveTab('memory');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -311,28 +311,10 @@ export default function App() {
     executeStartExternalReview(options);
   };
 
-  const executeOpenFlashcardSearch = (query: string) => {
-    store.clearActiveSession();
-    setCardSubjectHint('全部');
-    setCardDeckModeHint('all');
-    setCardSourceFilterHint('all');
-    setCardExternalSectionHint('全部学科');
-    setCardCandidateIdHint('');
-    setCardSearchHint(query);
-    setMemoryNavNonce((n) => n + 1);
-    setActiveTab('memory');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
-
-  const handleOpenFlashcardSearch = (query: string) => {
-    if (activeSessionRemaining > 0) {
-      setPendingSessionInterrupt({
-        targetLabel: query.trim() ? `记忆卡「${query.trim().slice(0, 16)}」` : '全部记忆卡',
-        onConfirm: () => executeOpenFlashcardSearch(query),
-      });
-      return;
-    }
-    executeOpenFlashcardSearch(query);
+  const returnIfLastPaused = (id: string) => {
+    const session = store.activeSession;
+    if (session && activeSessionRemaining === 1 && session.cardIds.includes(id) &&
+        !session.completedIds.includes(id)) handleNavigateTab('today');
   };
 
   const handleDownloadCorruptBackup = () => {
@@ -606,7 +588,6 @@ export default function App() {
                 onOpenChapterLibrary={handleOpenChapterLibrary}
                 onStartExternalReview={handleStartExternalReview}
                 onSearchKnowledge={handleSearchKnowledge}
-                onOpenFlashcardSearch={handleOpenFlashcardSearch}
                 onOpenStarredKnowledge={handleOpenStarredKnowledge}
                 onNavigatePractice={handleNavigatePractice}
                 onNavigateTab={handleNavigateTab}
@@ -646,7 +627,17 @@ export default function App() {
               />
             )}
 
-            {activeTab === 'memory' && (
+            {activeTab === 'memory' && finished && (
+              <section className="mx-auto max-w-md rounded-3xl bg-white dark:bg-[#131C21] p-7 text-center">
+                <p className="text-sm text-teal-700 dark:text-teal-300">本组复习完成</p>
+                <h1 className="mt-3 text-3xl font-semibold">复习了 {finished.count} 张</h1>
+                <p className="mt-3 text-sm">{finished.retried ? '其中 ' + finished.retried + ' 张补练过' : '本组没有需要补练的卡片'}</p>
+                <button className="mt-6 w-full min-h-12 rounded-xl bg-teal-700 text-white" onClick={() => handleNavigateTab('today')}>完成，回首页</button>
+                {getDueCards(store.cards).length > 0 && <button className="mt-2 w-full min-h-12 text-teal-700 dark:text-teal-300"
+                  onClick={() => handleStartTimedSession(1)}>再来一组 · 综合复习</button>}
+              </section>
+            )}
+            {activeTab === 'memory' && !finished && (
               <FlashcardView
                 key={`${memoryNavNonce}-${cardSubjectHint}-${cardDeckModeHint}-${cardSourceFilterHint}-${cardExternalSectionHint}-${cardCandidateIdHint}-${store.activeSession?.startedAt ?? 'free'}`}
                 cards={store.cards}
@@ -656,19 +647,32 @@ export default function App() {
                 initialSourceFilter={cardSourceFilterHint}
                 initialExternalSection={cardExternalSectionHint}
                 initialCandidateId={cardCandidateIdHint}
-                initialSearchQuery={cardSearchHint}
                 activeSession={store.activeSession}
                 onPauseSession={() => handleNavigateTab('today')}
-                onEndSession={store.clearActiveSession}
+                onEndSession={() => { store.clearActiveSession(); handleNavigateTab('today'); }}
                 onOpenKnowledgeEntry={handleOpenKnowledgeEntry}
                 onOpenExternalCandidate={(candId) =>
                   handleOpenChapterLibrary({ candidateId: candId })
                 }
-                onReview={store.recordCardReview}
+                onReview={(id, rating) => {
+                  const session = store.activeSession;
+                  store.recordCardReview(id, rating);
+                  if (session && !advanceMicroSession(session, id, rating)) {
+                    setFinished({ count: session.cardIds.length, retried: session.requeuedIds?.length ?? 0 });
+                    window.scrollTo(0, 0);
+                  }
+                }}
                 onToggleStar={store.toggleCardStar}
                 onVerifyCard={store.verifyFlashcard}
-                onSetCardSuspended={store.setCardSuspended}
-                onSubmitFeedback={store.submitKnowledgeFeedback}
+                onSetCardSuspended={(id, suspended, reason) => {
+                  store.setCardSuspended(id, suspended, reason);
+                  if (suspended) returnIfLastPaused(id);
+                }}
+                onSubmitFeedback={input => {
+                  const result = store.submitKnowledgeFeedback(input);
+                  if (result.ok && input.pauseCard) returnIfLastPaused(input.cardId);
+                  return result;
+                }}
                 onExportFeedbackJson={store.exportFeedbackJson}
                 onUpdateCard={store.updateFlashcard}
                 onAddCards={store.addFlashcards}
@@ -717,7 +721,6 @@ export default function App() {
           onAuthChanged={setAuthStatus}
           onOpenPermissionGuide={() => {
             setShowSettings(false);
-            setIsFirstRunGuide(false);
             setShowPermissionGuide(true);
           }}
           onFoundUpdate={(release) => {
@@ -727,13 +730,12 @@ export default function App() {
         />
       )}
 
-      {/* First-Run / On-Demand Permission Explanation Modal */}
+      {/* On-Demand Permission Explanation Modal */}
       {showPermissionGuide && (
         <PermissionGuideModal
-          isFirstRun={isFirstRunGuide}
+          isFirstRun={false}
           onClose={() => {
             setShowPermissionGuide(false);
-            setIsFirstRunGuide(false);
           }}
         />
       )}

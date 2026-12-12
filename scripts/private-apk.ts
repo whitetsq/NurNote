@@ -9,6 +9,11 @@ const root = process.cwd();
 const out = path.resolve('release-output');
 const project = path.join(out, 'trial');
 const windows = process.platform === 'win32';
+// App revisions advance independently of knowledge releases.
+process.env.RUN_NUM ??= '4';
+process.env.APP_VERSION ??= '2.0.1';
+if (!/^[1-9]\d{0,8}$/.test(process.env.RUN_NUM)) throw new Error('Invalid version code');
+process.env.VITE_APP_VERSION = process.env.APP_VERSION;
 const { report } = readTrialPack();
 const run = (args: string[], cwd = root) => execFileSync(process.execPath, args, { cwd, stdio: 'inherit' });
 run(['--import', 'tsx', 'scripts/accept-private.ts']);
@@ -22,7 +27,6 @@ const cap = path.resolve('node_modules/@capacitor/cli/bin/capacitor');
 const android = path.join(project, 'android');
 if (!fs.existsSync(android)) run([cap, 'add', 'android'], project);
 run([cap, 'sync', 'android'], project);
-process.env.RUN_NUM ??= String(report.release_sequence);
 run([path.resolve('scripts/configure-android.mjs')], project);
 
 // Keep the debug trial's storage and signing identity separate from public releases.
@@ -59,8 +63,8 @@ try {
   fs.rmSync(checkDir, {recursive: true});
 }
 const sha256 = createHash('sha256').update(fs.readFileSync(apk)).digest('hex');
-const name = 'NurNote-preview2-debug.apk';
+const name = 'NurNote-preview2-v' + process.env.RUN_NUM + '-debug.apk';
 fs.copyFileSync(apk, path.join(out, name));
 fs.writeFileSync(path.join(out, name + '.sha256'), sha256 + '  ' + name + '\n');
-fs.writeFileSync(path.join(out, 'trial-report.json'), JSON.stringify({ ...report, name, sha256, signature }, null, 2));
+fs.writeFileSync(path.join(out, name + '.json'), JSON.stringify({ ...report, name, versionCode: process.env.RUN_NUM, versionName: process.env.APP_VERSION, sha256, signature }, null, 2));
 console.log(signature, sha256);

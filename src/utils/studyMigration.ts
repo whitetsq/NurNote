@@ -17,6 +17,7 @@ import {
   EXTERNAL_CARD_ID_PREFIX,
   makeNamespacedExternalCardId,
 } from './externalKnowledge';
+import { canAutoReview } from './fsrsEngine';
 import { getTodayDateKey } from './studyStats';
 
 export const STORAGE_KEY = 'hushi_banxue_state_v1';
@@ -249,16 +250,7 @@ export function migrateStudyState(
   }
 
   // Sanitize activeSession to ensure referenced cardIds exist, are not suspended or revoked, and have no duplicates
-  const activeCardIdSet = new Set(
-    mergedCards
-      .filter(
-        (c) =>
-          !c.suspended &&
-          c.externalMeta?.lifecycleStatus !== 'revoked' &&
-          c.externalMeta?.lifecycleStatus !== 'superseded'
-      )
-      .map((c) => c.id)
-  );
+  const activeCardIdSet = new Set(mergedCards.filter(canAutoReview).map(c => c.id));
   const remapSessionId = (id: string) => legacyExternalIdRemap.get(id) ?? id;
   let safeSession: ActiveReviewSession | null = null;
   if (raw.activeSession && Array.isArray(raw.activeSession.cardIds)) {

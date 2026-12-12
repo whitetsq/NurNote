@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  dailyForDate,
   computeDailyCompletionPercent,
   getDaysUntilExam,
   identifyWeakestSubject,
@@ -92,4 +93,14 @@ test('identifyWeakestSubject prioritizes subject with unmastered mistakes', () =
   const weak = identifyWeakestSubject(cards, mistakes, now);
   assert.equal(weak.subject, '相关专业知识');
   assert.equal(weak.unmasteredMistakes, 1);
+});
+
+test('night shift resets all daily counters once on date change', () => {
+  const previous = { dateKey: '2026-12-12', cardsReviewed: 3, casesCompleted: 1,
+    mistakesAnalyzed: 2, podcastsListened: 1 };
+  assert.equal(dailyForDate(previous, previous.dateKey), previous);
+  assert.deepEqual(dailyForDate(previous, '2026-12-13'), {
+    dateKey: '2026-12-13', cardsReviewed: 0, casesCompleted: 0,
+    mistakesAnalyzed: 0, podcastsListened: 0,
+  });
 });

@@ -448,7 +448,7 @@ export const ActiveReviewSessionSchema = z.object({
 
 export const StudyProfileSchema = z.object({
   examTrack: z.enum(['junior', 'nurse', 'supervisor']),
-  examDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  examDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).or(z.literal('')),
   shiftMode: z.enum(['off', 'day', 'night']),
   streakDays: z.number().int().min(0),
   lastActiveDate: z.string(),

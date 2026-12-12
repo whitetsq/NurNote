@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { createApp } from '../../server';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   buildMinimalTestPdfBase64,
   buildMinimalTestPngBase64,
@@ -10,6 +12,16 @@ import {
 import { LocalScanError } from './localDocumentScanner';
 
 test('all 7 /api/ai/* endpoints enforce pre-outbound local PDF/image/text PHI interception, privacyConfirmed, and full output field checks', async (t) => {
+  // The quota guard reads its path at module initialization. Never share counters with the app.
+  const dir = mkdtempSync(join(tmpdir(), 'nurnote-privacy-'));
+  const prevQuota = process.env.QUOTA_STORE_PATH;
+  process.env.QUOTA_STORE_PATH = join(dir, 'quota.json');
+  t.after(() => {
+    if (prevQuota === undefined) delete process.env.QUOTA_STORE_PATH;
+    else process.env.QUOTA_STORE_PATH = prevQuota;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const { createApp } = await import('../../server');
   const prevInviteCodes = process.env.APP_INVITE_CODES;
   process.env.APP_INVITE_CODES = '';
 

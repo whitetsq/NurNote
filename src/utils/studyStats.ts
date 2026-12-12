@@ -87,6 +87,12 @@ export function getTodayDateKey(now: Date = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
+export function dailyForDate(daily: DailyProgress, dateKey: string): DailyProgress {
+  return daily.dateKey === dateKey ? daily : {
+    dateKey, cardsReviewed: 0, casesCompleted: 0, mistakesAnalyzed: 0, podcastsListened: 0,
+  };
+}
+
 export function getDaysUntilExam(examDateStr: string, now: Date = new Date()): number {
   const target = new Date(`${examDateStr}T00:00:00`);
   if (Number.isNaN(target.getTime())) return 0;

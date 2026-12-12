@@ -160,8 +160,23 @@ export function cardMatchesSubject(
   return false;
 }
 
+// Preview2 source records awaiting priority review. A revised record has a new digest.
+// Keep the original deck and learner history intact, including manual access.
+const heldForReview = new Set([
+  'f601acc389aa40c82faa56c32df24efa1e069c4e07d01b39edcd3c83139ffdd3',
+  'dbcf2f8673dc2c0ef8e2c75b2d14534669f41a1fdebf12a1732376610dd963a5',
+  '1204c21cc1ea3aa70bc8235c612fb74bd38d9a8eff964d5ef125b431002afcb3',
+  'c0f001c072117b17d005f2539dcaa3c4c8259af19a8ccaa2bbd3d7c268157448',
+  '119a777558171d528744cc4c17bdd785a7223d76e69afed623b9162fb1aa6105',
+]);
+
+export function canAutoReview(card: StudyFlashcard): boolean {
+  return !card.suspended && !isFlashcardRevoked(card) &&
+    !heldForReview.has(card.externalMeta?.originRecordSha256 ?? '');
+}
+
 export function isCardDue(flashcard: StudyFlashcard, now: Date = new Date()): boolean {
-  if (flashcard.suspended || isFlashcardRevoked(flashcard)) return false;
+  if (!canAutoReview(flashcard)) return false;
   return new Date(flashcard.fsrs.due).getTime() <= now.getTime();
 }
 
@@ -220,7 +235,7 @@ export function computeSubjectMastery(
       if (c.externalMeta?.needsRelearn) return sum + 0.3;
       if (c.fsrs.state === State.Review && c.fsrs.stability >= 3) return sum + 1;
       if (c.fsrs.reps > 0) return sum + 0.45;
-      return sum + 0.08; // baseline familiarity
+      return sum;
     }, 0);
     const masteryPercent = totalCards === 0 ? 0 : Math.min(100, Math.round((scoreSum / totalCards) * 100));
 

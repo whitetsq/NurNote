@@ -17,7 +17,6 @@ import {
   Plus,
   RotateCcw,
   Search,
-  ShieldAlert,
   Upload,
   Volume2,
   X,
@@ -49,6 +48,7 @@ import {
 } from '../utils/externalKnowledge';
 import {
   cardMatchesSubject,
+  canAutoReview,
   getDueCards,
   getSchedulingPreview,
 } from '../utils/fsrsEngine';
@@ -257,7 +257,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
       return activeSession.cardIds
         .filter((id) => !completed.has(id))
         .map((id) => cardMap.get(id))
-        .filter((c): c is StudyFlashcard => c !== undefined && !c.suspended && !isCardRevoked(c));
+        .filter((c): c is StudyFlashcard => c !== undefined && canAutoReview(c));
     }
 
     let pool = cards;
@@ -333,9 +333,16 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
 
   const currentRelatedExternal = useMemo(() => {
     const fId = currentCard?.externalMeta?.factId;
-    if (!fId || !externalKnowledge) return { sameCandidate: [], sameTopic: [] };
+    if (inMicroSession || deckMode === 'due' || !fId || !externalKnowledge) return { sameCandidate: [], sameTopic: [] };
     return getRelatedExternalKnowledge(fId, externalKnowledge.facts, cards);
-  }, [currentCard, externalKnowledge, cards]);
+  }, [currentCard, externalKnowledge, cards, inMicroSession, deckMode]);
+
+  React.useEffect(() => {
+    setRevealed(false);
+    setShowPreviousAnswer(false);
+    setRevealedBlanks({});
+    if (inMicroSession) window.scrollTo(0, 0);
+  }, [currentCard?.id, inMicroSession]);
 
   const currentKind: CardKind = currentCard?.cardKind ?? 'concept';
 
@@ -592,13 +599,13 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
       {inMicroSession && activeSession && (
         <div
           role="region"
-          aria-label="碎片定时复习进度"
-          className="rounded-2xl bg-[#EEF5F4] dark:bg-[#132629] border border-[#CBE0DD] dark:border-[#1E3B40] px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          aria-label="碎片复习进度"
+          className="rounded-2xl bg-[#EEF5F4] dark:bg-[#132629] border border-[#CBE0DD] dark:border-[#1E3B40] px-3 py-2 flex flex-wrap items-center justify-between gap-1"
         >
           <div className="flex items-center gap-2.5 text-sm">
             <Clock className="w-4 h-4 text-[#0E746D] dark:text-[#5EEAD4] shrink-0" aria-hidden="true" />
             <span className="font-semibold text-slate-900 dark:text-slate-100">
-              约 {activeSession.durationMin} 分钟碎片复习
+              {currentCard && activeSession.requeuedIds?.includes(currentCard.id) ? '补练' : '约 ' + activeSession.durationMin + ' 分钟'}
             </span>
             <span className="text-slate-400">·</span>
             <span className="font-mono-num text-xs font-medium text-[#0E746D] dark:text-[#5EEAD4]">
@@ -626,39 +633,40 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                 }}
                 className="min-h-[38px] px-3 rounded-xl text-xs font-medium text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 whitespace-nowrap"
               >
-                退出定时
+                结束本组
               </button>
             )}
           </div>
         </div>
       )}
 
-      {/* Header & Controls */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-[17px] sm:text-lg font-bold text-slate-900 dark:text-slate-50">
-            记忆卡
-          </h1>
-          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-            当前队列 {activeQueue.length} 张
-          </p>
+      {!inMicroSession && (
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <h1 className="text-[17px] sm:text-lg font-bold text-slate-900 dark:text-slate-50">
+              记忆卡
+            </h1>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+              当前队列 {activeQueue.length} 张
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setShowImport(true);
+              setImportError('');
+              setNeedAuthPrompt(false);
+              setImportSuccess('');
+            }}
+            className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0E746D] text-white text-sm font-medium hover:bg-[#0B5E58] transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>导入笔记制卡</span>
+          </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setShowImport(true);
-            setImportError('');
-            setNeedAuthPrompt(false);
-            setImportSuccess('');
-          }}
-          className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0E746D] text-white text-sm font-medium hover:bg-[#0B5E58] transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
-          <span>导入笔记制卡</span>
-        </button>
-      </div>
-
+      )}
       {/* Filters Row (hidden during focused timed micro-session so user stays in flow) */}
       {!inMicroSession && (
         <div className="space-y-2.5">
@@ -868,7 +876,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
 
       {/* Study Card Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <div className="lg:col-span-8">
+        <div className={inMicroSession ? "lg:col-span-8 lg:col-start-3" : "lg:col-span-8"}>
           {currentCard ? (
             <div className="rounded-3xl bg-white dark:bg-[#131C21] border border-slate-200/80 dark:border-slate-800 p-5 sm:p-7 flex flex-col justify-between min-h-[360px]">
               {/* Card Metadata Top Line (clean unboxed typography, zero-pill) */}
@@ -888,8 +896,8 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                         : currentCard.subject}
                     </span>
                     <span aria-hidden="true">·</span>
-                    <span className="truncate">{currentCard.chapter}</span>
-                    {provenance && (
+                    <span className="truncate">{inMicroSession && currentCard.externalMeta ? currentCard.externalMeta.candidatePath[2] || currentCard.chapter : currentCard.chapter}</span>
+                    {provenance && currentCard.source !== 'external-pack' && (
                       <>
                         <span aria-hidden="true">·</span>
                         <span
@@ -923,31 +931,9 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
 
                 {/* External Knowledge Beta & Governance Strip */}
                 {currentCard.source === 'external-pack' && currentCard.externalMeta && (
-                  <div className="mt-3 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/60 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-200">
-                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0">
-                      <ShieldAlert className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
-                      <span className="font-semibold">私有试学版</span>
-                      <span>·</span>
-                      <span>{formatReviewStatusLabel(currentCard.externalMeta.reviewStatus)}</span>
-                      {isProductionReleaseBlocked(
-                        currentCard.externalMeta.productionReleaseStatus
-                      ) && (
-                        <>
-                          <span>·</span>
-                          <span className="font-semibold text-rose-700 dark:text-rose-300">
-                            {formatReleaseStatusLabel(
-                              currentCard.externalMeta.productionReleaseStatus
-                            )}
-                          </span>
-                        </>
-                      )}
-                      <span>·</span>
-                      <span>不用于临床决策</span>
-                    </div>
-                    <span className="font-mono-num text-amber-800/80 dark:text-amber-300/80 shrink-0">
-                      rev.{currentCard.externalMeta.revision} · {currentCard.externalMeta.requirement}
-                    </span>
-                  </div>
+                  <p className="text-xs text-amber-800 dark:text-amber-300">
+                    试学 · {!currentCard.suspended && !isCardRevoked(currentCard) && !canAutoReview(currentCard) ? '优先复核中' : formatReviewStatusLabel(currentCard.externalMeta.reviewStatus)} · 不用于临床决策
+                  </p>
                 )}
 
                 {isCardRevoked(currentCard) ? (
@@ -1060,7 +1046,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
 
                 {/* Back Reveal Area */}
                 {revealed ? (
-                  <div className="mt-6 pt-6 border-t border-slate-100 dark:border-slate-800 space-y-4">
+                  <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 space-y-2">
                     {editingCardId === currentCard.id ? (
                       <div className="space-y-3 rounded-2xl bg-slate-50 dark:bg-[#0D1418] p-4 border border-slate-200 dark:border-slate-700">
                         <div>
@@ -1289,7 +1275,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                           </div>
                         )}
 
-                        <div className="flex items-start justify-between gap-2">
+                        <div className="flex flex-col items-stretch gap-2">
                           <div className="min-w-0">
                             <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
                               {currentCard.source === 'external-pack' ? '参考答案' : '精准考点解析'}
@@ -1349,7 +1335,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                                     ) : (
                                       <>
                                         <PauseCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                                        <span>暂停</span>
+                                        <span>暂停此卡</span>
                                       </>
                                     )}
                                   </button>
@@ -1405,7 +1391,12 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
 
                         {/* External Knowledge Evidence Sources & Related Knowledge */}
                         {currentCard.source === 'external-pack' && currentCard.externalMeta && (
-                          <div className="space-y-3">
+                          <details key={currentCard.id} className="space-y-3">
+                            <summary className="cursor-pointer py-2 text-xs font-semibold text-teal-700 dark:text-teal-300">
+                              考点与来源 · {currentCard.externalMeta.requirement}
+                            </summary>
+                            {isProductionReleaseBlocked(currentCard.externalMeta.productionReleaseStatus) &&
+                              <p className="text-xs text-amber-700 dark:text-amber-300">{formatReleaseStatusLabel(currentCard.externalMeta.productionReleaseStatus)}</p>}
                             {/* Path & Version Info */}
                             <div className="rounded-2xl bg-[#F6F9F9] dark:bg-[#0E171B] border border-slate-200/70 dark:border-slate-800 p-3.5 space-y-2">
                               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1516,7 +1507,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                                 </div>
                               </div>
                             )}
-                          </div>
+                          </details>
                         )}
 
                         {/* Cross link + Jump back to authoritative Dictionary Entry (for non-external cards) */}
@@ -1549,7 +1540,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
               </div>
 
               {/* Action Bar in Thumb Zone */}
-              <div className="mt-8 pt-4 border-t border-slate-100 dark:border-slate-800/80">
+              <div className="sticky bottom-[calc(4.75rem+var(--safe-bottom))] lg:bottom-2 z-10 mt-3 py-2 bg-white dark:bg-[#131C21] border-t border-slate-100 dark:border-slate-800/80">
                 {!revealed ? (
                   <button
                     type="button"
@@ -1621,10 +1612,10 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
         </div>
 
         {/* Right desktop companion list / mobile below: Quick Card Index */}
-        <aside className="lg:col-span-4 rounded-2xl bg-white dark:bg-[#131C21] border border-slate-200/80 dark:border-slate-800 p-5">
+        {!inMicroSession && <aside className="lg:col-span-4 rounded-2xl bg-white dark:bg-[#131C21] border border-slate-200/80 dark:border-slate-800 p-5">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              {inMicroSession ? '定时队列' : '当前队列'}
+              当前队列
             </h3>
             <span className="font-mono-num text-xs text-slate-500 dark:text-slate-400">
               {activeQueue.length} 张
@@ -1638,9 +1629,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
                 <button
                   key={card.id}
                   type="button"
-                  disabled={inMicroSession}
                   onClick={() => {
-                    if (inMicroSession) return;
                     if (deckMode === 'due') {
                       setDeckMode('all');
                       const allFiltered = cards.filter((c) => {
@@ -1679,7 +1668,7 @@ export const FlashcardView: React.FC<FlashcardViewProps> = ({
               <p className="py-6 text-center text-xs text-slate-400">队列已清空</p>
             )}
           </div>
-        </aside>
+        </aside>}
       </div>
 
       {/* Import Notes -> AI Flashcards Modal (with Explicit Review & Confirm Gate) */}
