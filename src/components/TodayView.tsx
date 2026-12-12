@@ -420,11 +420,12 @@ export const TodayView: React.FC<TodayViewProps> = ({
             </span>
           </div>
 
-          <div className="mt-4 grid grid-cols-3 gap-2.5">
+          <div className="mt-4 grid grid-cols-3 gap-2 sm:gap-2.5">
             {MICRO_SESSION_PRESETS.map((preset) => (
               <button
                 key={preset.minutes}
                 type="button"
+                aria-label={`${preset.label}，${preset.subtitle}`}
                 onClick={() => {
                   if (remainingSessionCards > 0) {
                     setPendingSessionMin(preset.minutes);
@@ -432,17 +433,22 @@ export const TodayView: React.FC<TodayViewProps> = ({
                     onStartTimedSession(preset.minutes);
                   }
                 }}
-                className={`min-h-[82px] rounded-2xl bg-white dark:bg-[#131C21] border p-3 text-left flex flex-col justify-between transition-colors shadow-2xs ${
+                className={`min-h-[76px] rounded-2xl bg-white dark:bg-[#131C21] border px-2.5 py-3 sm:px-3 text-left flex flex-col justify-between transition-colors shadow-2xs ${
                   pendingSessionMin === preset.minutes
                     ? 'border-[#0E746D] dark:border-[#5EEAD4]'
                     : 'border-transparent hover:border-[#0E746D] dark:hover:border-[#5EEAD4]'
                 }`}
               >
-                <span className="font-mono-num text-sm font-semibold text-slate-900 dark:text-slate-50">
-                  {preset.label}
+                <span className="inline-flex items-baseline gap-0.5 whitespace-nowrap text-slate-900 dark:text-slate-50">
+                  <span className="font-mono-num text-[17px] sm:text-lg font-bold leading-none">
+                    {preset.minutes}
+                  </span>
+                  <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                    分钟
+                  </span>
                 </span>
-                <p className="text-xs font-medium text-[#0E746D] dark:text-[#5EEAD4] tabular-nums">
-                  {preset.subtitle}
+                <p className="text-xs font-medium text-[#0E746D] dark:text-[#5EEAD4] tabular-nums whitespace-nowrap">
+                  {preset.subtitle.replace(/\s+/g, '')}
                 </p>
               </button>
             ))}
