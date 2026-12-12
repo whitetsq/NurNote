@@ -1,7 +1,7 @@
 import React from 'react';
 import { ArrowUpCircle, ExternalLink, X } from 'lucide-react';
 import { isTrial, type ReleaseCheckInfo } from '../utils/appUpdate';
-import { openExternalReleaseUrl } from '../utils/nativeBridge';
+import { openExternalReleaseUrl, trialFolderUrl } from '../utils/nativeBridge';
 
 interface UpdateModalProps {
   currentVersion: string;
@@ -17,7 +17,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
   onClose,
 }) => {
   const handleDownload = () => {
-    openExternalReleaseUrl(release.releaseUrl);
+    openExternalReleaseUrl(isTrial ? trialFolderUrl : release.releaseUrl);
   };
 
   return (
@@ -64,18 +64,19 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
 
         <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
           {isTrial
-            ? '请向提供试学版的人获取新版安装包。建议先导出学习备份，再直接覆盖安装。请勿卸载旧版或改装公开版。'
+            ? (trialFolderUrl ? '使用受邀账号打开云盘，下载对应版本的 APK。' : '请向提供试学版的人获取新版安装包。') +
+              '请先导出学习备份，再覆盖安装。请勿卸载旧版。'
             : '打开官方 GitHub Release 页面后可手动下载安装包。应用不会自动安装。'}
         </p>
 
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 pt-1">
           <button
             type="button"
-            onClick={isTrial ? onClose : handleDownload}
+            onClick={isTrial && !trialFolderUrl ? onClose : handleDownload}
             className="flex-1 min-h-[44px] px-4 py-2 rounded-xl bg-[#0E746D] text-white text-sm font-semibold hover:bg-[#0B5E58] inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
           >
-            <span>{isTrial ? '知道了' : '前往官方页面下载'}</span>
-            {!isTrial && <ExternalLink className="w-4 h-4 shrink-0" aria-hidden="true" />}
+            <span>{isTrial ? (trialFolderUrl ? '打开试学版云盘' : '知道了') : '前往官方页面下载'}</span>
+            {(!isTrial || trialFolderUrl) && <ExternalLink className="w-4 h-4 shrink-0" aria-hidden="true" />}
           </button>
           <button
             type="button"

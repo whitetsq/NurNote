@@ -1,6 +1,6 @@
 {
   "applicationId": "com.nurnote.app.trial",
-  "version": "2.0.2",
-  "versionCode": 5,
-  "notes": "拍照改用系统相机，支持启动时检查试学版更新。"
+  "version": "2.0.3",
+  "versionCode": 6,
+  "notes": "支持常用简称速查，新增受邀账号专用的试学版更新入口。"
 }

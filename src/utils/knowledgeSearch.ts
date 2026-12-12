@@ -50,7 +50,7 @@ export const CARD_KIND_LABELS: Record<CardKind, string> = {
 };
 
 function normalizeQuery(raw: string): string {
-  return raw.trim().toLowerCase().replace(/\s+/g, ' ');
+  return raw.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
 function getComparisonSearchText(comp: KnowledgeComparison): string {
@@ -222,6 +222,20 @@ export function searchKnowledgeEntries(
 /**
  * Search flashcards by front, back, clozeText, comparisonPair, mnemonic, chapter, or subject.
  */
+// Expand a whole lookup term only. Do not infer diagnoses from symptoms or related topics.
+const termGroups = [
+  ['心衰', '心力衰竭'], ['左心衰', '左心力衰竭'], ['右心衰', '右心力衰竭'],
+  ['冠心病', '冠状动脉粥样硬化性心脏病'], ['慢支', '慢性支气管炎'],
+  ['慢性肾衰', '慢性肾功能衰竭'], ['甲亢', '甲状腺功能亢进症'],
+  ['脑卒中', '脑中风', '中风'], ['心梗', '心肌梗死'],
+  ['cpr', '心肺复苏'], ['copd', '慢阻肺', '慢性阻塞性肺疾病'],
+  ['dka', '糖尿病酮症酸中毒'],
+];
+
+function cardTerms(token: string) {
+  return termGroups.find(group => group.includes(token)) ?? [token];
+}
+
 export function filterFlashcardsByQuery(
   cards: StudyFlashcard[],
   rawQuery: string
@@ -229,7 +243,10 @@ export function filterFlashcardsByQuery(
   const q = normalizeQuery(rawQuery);
   if (!q) return cards;
   const tokens = q.split(' ').filter(Boolean);
-  return cards.filter((c) => {
+  const groups = tokens.map(cardTerms);
+  const direct: StudyFlashcard[] = [];
+  const expanded: StudyFlashcard[] = [];
+  for (const c of cards) {
     const compText = c.comparisonPair
       ? `${c.comparisonPair.titleA} ${c.comparisonPair.titleB} ${c.comparisonPair.rows
           .map((r) => `${r.aspect} ${r.a} ${r.b}`)
@@ -238,9 +255,11 @@ export function filterFlashcardsByQuery(
     const extText = c.externalMeta
       ? `${c.externalMeta.externalCardId ?? ''} ${c.externalMeta.candidateId} ${c.externalMeta.candidatePath.join(' ')} ${c.externalMeta.factId} ${c.externalMeta.requirement} ${(c.externalMeta.examSubjects ?? []).join(' ')}`
       : '';
-    const corpus = `${c.front} ${c.back} ${c.clozeText ?? ''} ${compText} ${c.mnemonic} ${c.chapter} ${c.subject} ${extText}`.toLowerCase();
-    return tokens.every((tok) => corpus.includes(tok));
-  });
+    const corpus = `${c.front} ${c.back} ${c.clozeText ?? ''} ${compText} ${c.mnemonic} ${c.chapter} ${c.subject} ${extText}`.normalize('NFKC').toLowerCase();
+    if (tokens.every(tok => corpus.includes(tok))) direct.push(c);
+    else if (groups.every(group => group.some(term => corpus.includes(term)))) expanded.push(c);
+  }
+  return direct.concat(expanded);
 }
 
 /**

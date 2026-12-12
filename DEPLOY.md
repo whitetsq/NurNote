@@ -51,8 +51,10 @@ NODE_ENV=production npx tsx server.ts
    ```
 3. CI 会自动执行：
    - `npm run lint`（TypeScript 类型检查）与 `npm test`（单元测试）
-   - HTTPS-only 生产构建与 Release 签名（正式 Tag 缺少签名密钥时直接中止，绝不降级为 Debug 包）
+   - HTTPS-only 生产构建与 Release 签名（Tag 和手动工作流都要求正式密钥，缺失时中止）
    - `apksigner verify` 证书验签与生成 `.apk.sha256` 校验文件，一并发布到 GitHub Release。
+
+工作流先编译未签名 APK，再用临时密钥库签名。只有包名、非调试标志、v2 签名和单个正式证书指纹通过检查才输出产物。首次正式分发前，用隔离环境从加密备份恢复密钥库，使用 `keytool -list -v -keystore <恢复副本> -alias <别名>` 交互输入密码，比对证书 SHA-256 与 `scripts/check-release-signer.mjs`，再手动构建验签。密钥库与恢复密码分开保管。若密码曾公开，先更换密码并同步更新 Secrets，核查私钥是否泄露。不要直接替换已分发应用的签名身份。
 
 ## 本地私有试学版
 
@@ -69,11 +71,13 @@ NODE_ENV=production npx tsx server.ts
 
 运行 `npm run test:private` 验证真实升级，再用 `npm run apk:private` 完成验收、构建和签名验证。
 可通过 `NURNOTE_BUNDLED_KNOWLEDGE_PACK` 指定当前包路径。版本及摘要固定在 `scripts/private-pack.ts`。
-`release-output/` 下的私有 Web、调试签名 APK、摘要和报告仅供本地使用。
+`release-output/` 下的私有 Web、调试签名 APK、摘要和报告仅限本地或受限试学渠道使用。
 试学版包名为 `com.nurnote.app.trial`，与公开版存储隔离。需要保留同一调试签名才能覆盖安装。
 扩展题库和病例目前仅支持导入校验与存储，尚未接入答题和判分。
 
 ### 试学版更新与权限
+
+v6 起可将受限 Google Drive 文件夹 ID 单独写入本机 `.private-packs/trial-folder.txt`。构建时固化到试学 APK，更新清单不能指定下载地址。未配置时继续提示联系维护者。仅上传经验证的 APK，核对云端 SHA-256 与账号权限后才推送版本清单。仅向明确受邀的账号授予读取权限。v5 用户需要手动获取第一次更新。
 
 从 v5 开始，构建脚本从 `updates/trial.json` 读取版本号和 versionCode。发新版时同时递增这两个值，填写简短、可公开的更新说明。先完成本地构建并核验安装包，再将清单提交到 main。清单生效即开始提示更新，私有 APK 仍由维护者单独提供。请勿在清单填写下载地址、密钥、知识内容或个人信息。
 

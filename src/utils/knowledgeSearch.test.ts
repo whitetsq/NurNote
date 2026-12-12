@@ -7,6 +7,7 @@ import { createSeedFlashcards, SEED_MISTAKES } from '../data/nursingSeed';
 import {
   buildTimedReviewQueue,
   createCardDraftFromEntry,
+  filterFlashcardsByQuery,
   findDuplicateCardForEntry,
   parseClozeSegments,
   searchAllStudyItems,
@@ -112,4 +113,13 @@ test('negative or unfamiliar labels never imply approval', () => {
   }
   assert.equal(formatReviewStatusLabel('approved'), '已审核');
   assert.equal(formatExamAlignmentLabel('unconfirmed'), '候选考点待确认');
+});
+
+test('quick lookup keeps literal matches first and expands only complete terms', () => {
+  const make = (front: string) => ({ ...createSeedFlashcards()[0], front, back: '', mnemonic: '', chapter: '' });
+  const cards = ['甲状腺功能亢进症 评估', '甲亢 评估', '甲状腺功能减退症', '心肺复苏'].map(make);
+  assert.deepEqual(filterFlashcardsByQuery(cards, '甲亢 评估'), [cards[1], cards[0]]);
+  assert.deepEqual(filterFlashcardsByQuery(cards, 'ＣＰＲ'), [cards[3]]);
+  assert.deepEqual(filterFlashcardsByQuery(cards, 'CP'), []);
+  assert.deepEqual(filterFlashcardsByQuery(cards, '甲亢 心肺'), []);
 });

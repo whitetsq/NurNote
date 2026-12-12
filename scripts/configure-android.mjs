@@ -4,6 +4,9 @@ import path from 'path';
 const appVersion = process.env.APP_VERSION || '2.0.0';
 const runNumber = Number(process.env.RUN_NUM || '2');
 
+const folder = process.env.VITE_TRIAL_FOLDER_ID;
+const trialTarget = !process.env.CI && folder && /^[a-zA-Z0-9_-]{10,100}$/.test(folder)
+  ? 'https://drive.google.com/drive/folders/' + folder : '';
 const androidRoot = path.resolve(process.cwd(), 'android');
 if (!fs.existsSync(androidRoot)) {
   console.error('android/ directory does not exist. Run "npx cap add android" first.');
@@ -245,7 +248,7 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public void openExternalUrl(String url) {
-            if (url == null || !url.startsWith("https://github.com/")) return;
+            if (url == null || ${trialTarget ? `!url.equals("${trialTarget}")` : '!url.startsWith("https://github.com/")'}) return;
             runOnUiThread(() -> {
                 try {
                     Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));

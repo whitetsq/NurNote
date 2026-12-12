@@ -137,8 +137,13 @@ export function syncSystemBarsTheme(isDark: boolean): void {
   }
 }
 
+const trialMode = import.meta.env?.MODE === 'private';
+const folderId = import.meta.env?.VITE_TRIAL_FOLDER_ID;
+export const trialFolderUrl = trialMode && folderId && /^[a-zA-Z0-9_-]{10,100}$/.test(folderId)
+  ? 'https://drive.google.com/drive/folders/' + folderId : '';
+
 export function openExternalReleaseUrl(url: string): boolean {
-  if (!url.startsWith('https://github.com/')) {
+  if (trialMode ? !trialFolderUrl || url !== trialFolderUrl : !url.startsWith('https://github.com/')) {
     return false;
   }
   const win = getWin();

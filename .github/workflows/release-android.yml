@@ -46,21 +46,22 @@ jobs:
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             RAW_TAG="${GITHUB_REF_NAME}"
-            IS_TAG_RELEASE="true"
           else
             RAW_TAG="${INPUT_VERSION:-v2.0.0}"
-            IS_TAG_RELEASE="false"
           fi
           CLEAN_VER="${RAW_TAG#v}"
           API_URL="${INPUT_API_URL:-$SECRET_API_URL}"
-          if [[ "$IS_TAG_RELEASE" == "true" && -n "$API_URL" && "$API_URL" != https://* ]]; then
+          if [[ ! "$CLEAN_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || "$API_URL" =~ [[:space:]] ]]; then
+            echo "::error::Invalid version or API URL"
+            exit 1
+          fi
+          if [[ -n "$API_URL" && "$API_URL" != https://* ]]; then
             echo "::error::正式 Release 构建必须使用 https:// 后端地址，禁止明文 http://"
             exit 1
           fi
           echo "tag=${RAW_TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${CLEAN_VER}" >> "$GITHUB_OUTPUT"
           echo "api_url=${API_URL}" >> "$GITHUB_OUTPUT"
-          echo "is_tag_release=${IS_TAG_RELEASE}" >> "$GITHUB_OUTPUT"
           echo "Building NurNote ${RAW_TAG} (API_BASE_URL set: $([[ -n "$API_URL" ]] && echo yes || echo no))"
 
       - name: Install dependencies
@@ -98,7 +99,12 @@ jobs:
           RUN_NUM: ${{ github.run_number }}
         run: node scripts/configure-android.mjs
 
-      - name: Compile, sign & verify Android APK
+      - name: Compile unsigned release without signing credentials
+        run: |
+          chmod +x android/gradlew
+          (cd android && ./gradlew assembleRelease)
+
+      - name: Sign and verify production identity
         shell: bash
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -106,43 +112,28 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           TAG_NAME: ${{ steps.meta.outputs.tag }}
-          IS_TAG_RELEASE: ${{ steps.meta.outputs.is_tag_release }}
         run: |
+          set -euo pipefail
+          umask 077
+          : "${ANDROID_KEYSTORE_BASE64:?Missing signing key}" "${ANDROID_KEYSTORE_PASSWORD:?Missing store password}"
+          : "${ANDROID_KEY_ALIAS:?Missing alias}" "${ANDROID_KEY_PASSWORD:?Missing key password}"
+          KEY=$(mktemp)
+          trap 'rm -f "$KEY"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEY"
+          unset ANDROID_KEYSTORE_BASE64
+          TOOLS=$(find "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools" -name apksigner | sort -V | tail -1)
+          test -x "$TOOLS"
           mkdir -p release-output
-          chmod +x android/gradlew
-          HAS_ALL_SIGNING="true"
-          if [[ -z "$ANDROID_KEYSTORE_BASE64" || -z "$ANDROID_KEYSTORE_PASSWORD" || -z "$ANDROID_KEY_ALIAS" || -z "$ANDROID_KEY_PASSWORD" ]]; then
-            HAS_ALL_SIGNING="false"
-          fi
-
-          if [[ "$IS_TAG_RELEASE" == "true" && "$HAS_ALL_SIGNING" != "true" ]]; then
-            echo "::error::正式 Tag 发版缺少 Android 签名 Secrets（ANDROID_KEYSTORE_*），已中止以防退化为未签名 Debug 包。"
-            exit 1
-          fi
-
           APK_OUT="release-output/NurNote-${TAG_NAME}.apk"
-          if [[ "$HAS_ALL_SIGNING" == "true" ]]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$GITHUB_WORKSPACE/android/app/release.keystore"
-            (cd android && ./gradlew assembleRelease \
-              -Pandroid.injected.signing.store.file="$GITHUB_WORKSPACE/android/app/release.keystore" \
-              -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
-              -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
-              -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD")
-            rm -f "$GITHUB_WORKSPACE/android/app/release.keystore"
-            cp android/app/build/outputs/apk/release/app-release.apk "$APK_OUT"
-
-            APKSIGNER_BIN=$(find "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)
-            if [[ -n "$APKSIGNER_BIN" ]]; then
-              "$APKSIGNER_BIN" verify --verbose --print-certs "$APK_OUT"
-            else
-              keytool -printcert -jarfile "$APK_OUT"
-            fi
-          else
-            echo "::warning::workflow_dispatch 未提供签名密钥，仅输出测试用 Debug APK"
-            (cd android && ./gradlew assembleDebug)
-            cp android/app/build/outputs/apk/debug/app-debug.apk "$APK_OUT"
-          fi
-
+          "$TOOLS" sign --ks "$KEY" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+            --out "$APK_OUT" android/app/build/outputs/apk/release/app-release-unsigned.apk
+          unset ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_PASSWORD ANDROID_KEY_ALIAS
+          rm -f "$KEY"
+          "$TOOLS" verify --verbose --print-certs "$APK_OUT" | node scripts/check-release-signer.mjs
+          "$(dirname "$TOOLS")/aapt" dump badging "$APK_OUT" > "$RUNNER_TEMP/badging.txt"
+          grep -Fq "package: name='com.nurnote.app'" "$RUNNER_TEMP/badging.txt"
+          if grep -q '^application-debuggable' "$RUNNER_TEMP/badging.txt"; then exit 1; fi
           (cd release-output && sha256sum "NurNote-${TAG_NAME}.apk" > "NurNote-${TAG_NAME}.apk.sha256")
           ls -lh release-output/
           cat "release-output/NurNote-${TAG_NAME}.apk.sha256"
