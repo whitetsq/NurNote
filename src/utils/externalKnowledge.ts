@@ -1062,6 +1062,53 @@ export function mergeExternalKnowledgePackage(
     }
   }
 
+  // Store provenance locally. Never trust ownership declared by an incoming resource.
+  const nextSyllabusNodes = { ...baseStore.syllabusNodes };
+  const nextQuestions = { ...baseStore.questions };
+  const nextCases = { ...baseStore.cases };
+  let futureCollectionsAddedOrUpdated = false;
+  type Resource = { id: string; revision?: number; package_series?: string };
+  const checkRevision = (old: Resource, item: Resource): ExternalImportErrorCode | null => {
+    const { package_series: owner, ...before } = old;
+    const { package_series: ignored, ...after } = item;
+    const changed = canonicalJsonStringify(before) !== canonicalJsonStringify(after);
+    if (owner ? owner !== incomingSeries : changed) return 'CROSS_PACKAGE_ID_CONFLICT';
+    if ((item.revision ?? 1) < (old.revision ?? 1)) return 'VERSION_DOWNGRADE';
+    if (changed && (item.revision ?? 1) === (old.revision ?? 1)) return 'SAME_REVISION_CONFLICT';
+    return null;
+  };
+  function mergeResources<T extends Resource>(target: Record<string, T>, items: T[] = []) {
+    for (const item of items) {
+      const old = target[item.id];
+      const code = old && checkRevision(old, item);
+      if (code) return { ok: false as const, code, error: '扩展资源版本或来源冲突 ' + item.id };
+      const next = { ...item, package_series: incomingSeries };
+      if (!old || canonicalJsonStringify(old) !== canonicalJsonStringify(next)) {
+        target[item.id] = next;
+        futureCollectionsAddedOrUpdated = true;
+      }
+    }
+  }
+  const resourceError = mergeResources(nextSyllabusNodes, pkg.syllabus_nodes)
+    ?? mergeResources(nextQuestions, pkg.questions) ?? mergeResources(nextCases, pkg.cases);
+  if (resourceError) return resourceError;
+  const resourceIds = new Set<string>();
+  for (const item of [...Object.values(nextSyllabusNodes), ...Object.values(nextQuestions),
+      ...Object.values(nextCases), ...Object.values(nextCases).flatMap(c => c.questions ?? [])]) {
+    if (resourceIds.has(item.id)) {
+      return { ok: false, code: 'CROSS_PACKAGE_ID_CONFLICT', error: '扩展资源 ID 冲突 ' + item.id };
+    }
+    resourceIds.add(item.id);
+  }
+  for (const c of pkg.cases ?? []) {
+    const previous = new Map(baseStore.cases?.[c.id]?.questions?.map(q => [q.id, q]));
+    for (const q of c.questions ?? []) {
+      const old = previous.get(q.id);
+      const code = old && checkRevision({ ...old, package_series: incomingSeries }, q);
+      if (code) return { ok: false, code, error: '病例问题版本冲突 ' + q.id };
+    }
+  }
+
   // === PRE-FLIGHT 5: Check same package_id tampering (same package_id + different SHA-256 with zero revision bumps) ===
   const samePkgMeta = baseStore.packages.find((p) => p.package_id === pkg.package_id);
   if (
@@ -1069,6 +1116,7 @@ export function mergeExternalKnowledgePackage(
     samePkgMeta.verified_sha256 &&
     verifiedSha256 &&
     samePkgMeta.verified_sha256 !== verifiedSha256 &&
+    !futureCollectionsAddedOrUpdated &&
     addedFacts === 0 &&
     updatedFacts === 0 &&
     cardActions.every((a) => a.kind === 'unchanged') &&
@@ -1405,39 +1453,6 @@ export function mergeExternalKnowledgePackage(
     ...baseStore.packages.filter((p) => p.package_id !== pkg.package_id),
   ];
 
-  // Forward-compatible merge for optional future syllabus_nodes, questions (MCQs), and cases (A3/A4)
-  let nextSyllabusNodes = baseStore.syllabusNodes ? { ...baseStore.syllabusNodes } : undefined;
-  let futureCollectionsAddedOrUpdated = false;
-  if (pkg.syllabus_nodes && pkg.syllabus_nodes.length > 0) {
-    nextSyllabusNodes = nextSyllabusNodes ?? {};
-    for (const node of pkg.syllabus_nodes) {
-      if (JSON.stringify(nextSyllabusNodes[node.id]) !== JSON.stringify(node)) {
-        nextSyllabusNodes[node.id] = node;
-        futureCollectionsAddedOrUpdated = true;
-      }
-    }
-  }
-  let nextQuestions = baseStore.questions ? { ...baseStore.questions } : undefined;
-  if (pkg.questions && pkg.questions.length > 0) {
-    nextQuestions = nextQuestions ?? {};
-    for (const q of pkg.questions) {
-      if (JSON.stringify(nextQuestions[q.id]) !== JSON.stringify(q)) {
-        nextQuestions[q.id] = q;
-        futureCollectionsAddedOrUpdated = true;
-      }
-    }
-  }
-  let nextCases = baseStore.cases ? { ...baseStore.cases } : undefined;
-  if (pkg.cases && pkg.cases.length > 0) {
-    nextCases = nextCases ?? {};
-    for (const c of pkg.cases) {
-      if (JSON.stringify(nextCases[c.id]) !== JSON.stringify(c)) {
-        nextCases[c.id] = c;
-        futureCollectionsAddedOrUpdated = true;
-      }
-    }
-  }
-
   const isIdempotent =
     Boolean(existingPkg) &&
     addedCards === 0 &&
@@ -1455,9 +1470,9 @@ export function mergeExternalKnowledgePackage(
       sources: nextSources,
       facts: nextFacts,
       feedbacks: baseStore.feedbacks,
-      ...(nextSyllabusNodes ? { syllabusNodes: nextSyllabusNodes } : {}),
-      ...(nextQuestions ? { questions: nextQuestions } : {}),
-      ...(nextCases ? { cases: nextCases } : {}),
+      ...(Object.keys(nextSyllabusNodes).length ? { syllabusNodes: nextSyllabusNodes } : {}),
+      ...(Object.keys(nextQuestions).length ? { questions: nextQuestions } : {}),
+      ...(Object.keys(nextCases).length ? { cases: nextCases } : {}),
     },
     nextActiveSession,
     summary: {

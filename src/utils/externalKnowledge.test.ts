@@ -1223,11 +1223,7 @@ test('migrates legacy non-namespaced external cards to ext:: namespace while pre
 //    (Local-only acceptance; cleanly skipped in public CI where private packs are excluded)
 // ============================================================================
 
-test('verifies real local private beta-0.1 pack (50 facts / 50 cards / 27 candidates / 4 sources) when present locally', (t) => {
-  if (!fs.existsSync(LOCAL_PRIVATE_BETA_V01_PATH)) {
-    t.skip('Private beta-0.1 pack is intentionally separated from public repository');
-    return;
-  }
+if (process.env.NURNOTE_PRIVATE_TEST === '1') test('verifies real local private beta-0.1 pack (50 facts / 50 cards / 27 candidates / 4 sources) when present locally', () => {
 
   const raw = fs.readFileSync(LOCAL_PRIVATE_BETA_V01_PATH, 'utf8');
   const parsed = parseExternalKnowledgePackage(raw);
@@ -1276,14 +1272,7 @@ test('verifies real local private beta-0.1 pack (50 facts / 50 cards / 27 candid
   assert.ok(related.sameCandidate.length >= 2);
 });
 
-test('REAL acceptance: V0.1 (50) -> study/star/pause/feedback -> upgrade V0.2-preview1 (160) -> subject counts 58/23/71/8 -> idempotent re-import -> V0.1 downgrade blocked -> backup/restore', (t) => {
-  if (
-    !fs.existsSync(LOCAL_PRIVATE_BETA_V01_PATH) ||
-    !fs.existsSync(LOCAL_PRIVATE_BETA_V02_PREVIEW1_PATH)
-  ) {
-    t.skip('Private beta V0.1 / V0.2-preview1 packs are intentionally separated from public repository');
-    return;
-  }
+if (process.env.NURNOTE_PRIVATE_TEST === '1') test('REAL acceptance: V0.1 (50) -> study/star/pause/feedback -> upgrade V0.2-preview1 (160) -> subject counts 58/23/71/8 -> idempotent re-import -> V0.1 downgrade blocked -> backup/restore', () => {
 
   const rawV1 = fs.readFileSync(LOCAL_PRIVATE_BETA_V01_PATH, 'utf8');
   const rawV2 = fs.readFileSync(LOCAL_PRIVATE_BETA_V02_PREVIEW1_PATH, 'utf8');

@@ -11,34 +11,13 @@ const ROOT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const VIRTUAL_BUNDLED_KB_ID = 'virtual:nurnote-bundled-knowledge';
 const RESOLVED_VIRTUAL_BUNDLED_KB_ID = '\0' + VIRTUAL_BUNDLED_KB_ID;
 
-function resolveBundledKnowledgePackPath(): string | null {
-  if (process.env.NURNOTE_PUBLIC_BUILD === 'true') {
-    return null;
+export default defineConfig(async ({ mode, command }) => {
+  const privateBuild = mode === 'private';
+  const outDir = privateBuild ? 'release-output/private-web' : 'dist';
+  if (privateBuild && (command !== 'build' || process.env.CI || process.env.NURNOTE_PUBLIC_BUILD === 'true')) {
+    throw new Error('Private knowledge is restricted to local builds');
   }
-
-  const explicitEnv = process.env.NURNOTE_BUNDLED_KNOWLEDGE_PACK?.trim();
-  if (explicitEnv) {
-    const resolved = path.isAbsolute(explicitEnv)
-      ? explicitEnv
-      : path.resolve(ROOT_DIR, explicitEnv);
-    return fs.existsSync(resolved) ? resolved : null;
-  }
-
-  // Private local/trial build auto-discovery from gitignored `.private-packs/`
-  const privateDir = path.resolve(ROOT_DIR, '.private-packs');
-  const preferredCandidates = [
-    path.join(privateDir, 'bundled-knowledge.json'),
-    path.join(privateDir, 'nurnote-knowledge-beta-0.2-preview1.json'),
-  ];
-  for (const candidate of preferredCandidates) {
-    if (fs.existsSync(candidate)) {
-      return candidate;
-    }
-  }
-  return null;
-}
-
-export default defineConfig(() => {
+  const pack = privateBuild ? (await import('./scripts/private-pack')).readTrialPack() : null;
   return {
     plugins: [
       {
@@ -53,12 +32,10 @@ export default defineConfig(() => {
           if (id !== RESOLVED_VIRTUAL_BUNDLED_KB_ID) {
             return undefined;
           }
-          const packPath = resolveBundledKnowledgePackPath();
-          if (!packPath) {
+          if (!pack) {
             return 'export const BUNDLED_KNOWLEDGE_PACKAGE_RAW = null;\nexport const BUNDLED_KNOWLEDGE_PACK_FILENAME = null;\n';
           }
-          const raw = fs.readFileSync(packPath, 'utf-8');
-          const filename = path.basename(packPath);
+          const { raw, filename } = pack;
           return (
             `export const BUNDLED_KNOWLEDGE_PACKAGE_RAW = ${JSON.stringify(raw)};\n` +
             `export const BUNDLED_KNOWLEDGE_PACK_FILENAME = ${JSON.stringify(filename)};\n`
@@ -151,7 +128,7 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(ROOT_DIR, 'dist');
+          const distDir = path.resolve(ROOT_DIR, outDir);
           const srcAssets = path.resolve(ROOT_DIR, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
@@ -161,6 +138,7 @@ export default defineConfig(() => {
       },
     ],
     build: {
+      outDir,
       rollupOptions: {
         output: {
           manualChunks(id: string) {
@@ -180,6 +158,7 @@ export default defineConfig(() => {
       },
     },
     server: {
+      fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.private-packs/**', '**/release-output/**', '**/android/**'] },
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       hmr: process.env.DISABLE_HMR !== 'true',
       watch: process.env.DISABLE_HMR === 'true' ? null : {},

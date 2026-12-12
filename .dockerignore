@@ -9,3 +9,9 @@ release-output
 .playwright-cli
 .private-packs
 public/assets/aistudio
+
+*.apk
+*.aab
+*.keystore
+*.jks
+nurnote-signing

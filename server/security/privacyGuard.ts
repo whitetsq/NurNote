@@ -1,4 +1,4 @@
-import { detectPatientPrivacyRiskInValues } from '../../src/schemas/aiSchemas';
+import { detectPatientPrivacyRiskInValues } from '../../src/schemas/aiSchemas.ts';
 
 export interface PrivacyCheckResult {
   hasRisk: boolean;

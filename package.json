@@ -10,7 +10,10 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/utils/*.test.ts src/schemas/*.test.ts server/security/*.test.ts"
+    "test": "tsx --test src/utils/*.test.ts src/schemas/*.test.ts server/security/*.test.ts",
+    "test:private": "tsx scripts/accept-private.ts",
+    "build:private": "vite build --mode private",
+    "apk:private": "tsx scripts/private-apk.ts"
   },
   "dependencies": {
     "@google/genai": "^3.7.0",
@@ -30,6 +33,11 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@capacitor/android": "7",
+    "@capacitor/cli": "7",
+    "@capacitor/core": "7",
+    "@capacitor/status-bar": "7",
+    "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
@@ -37,7 +45,6 @@
     "esbuild": "^0.28.2",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
-    "typescript": "^7.0.2",
-    "@types/express": "^4.17.21"
+    "typescript": "^7.0.2"
   }
 }

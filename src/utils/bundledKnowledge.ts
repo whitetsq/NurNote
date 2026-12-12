@@ -1,4 +1,6 @@
 import {
+  comparePackageVersionOrder,
+  derivePackageSeries,
   mergeExternalKnowledgePackage,
   parseExternalKnowledgePackage,
   type ExternalPackageMergeSummary,
@@ -71,7 +73,12 @@ export function applyBundledKnowledgePackage(
   );
 
   if (!merged.ok) {
-    if (merged.code === 'VERSION_DOWNGRADE') {
+    const incoming = parsed.data;
+    const series = derivePackageSeries(incoming.package_id, incoming.package_series, incoming.package_family);
+    const latest = currentState.externalKnowledge?.packages.find(p =>
+      derivePackageSeries(p.package_id, p.package_series, p.package_family) === series);
+    if (merged.code === 'VERSION_DOWNGRADE' && latest &&
+        comparePackageVersionOrder(incoming, latest, parsed.computedSha256) < 0) {
       return {
         changed: false,
         status: 'newer-installed',

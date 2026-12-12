@@ -1,15 +1,6 @@
-/**
- * Loads the build-time private bundled knowledge pack via Vite's virtual module.
- * Public builds (and Node unit tests outside Vite) cleanly resolve to `null`.
- */
 export async function loadBundledKnowledgeRaw(): Promise<string | null> {
-  try {
-    const mod = await import('virtual:nurnote-bundled-knowledge');
-    return typeof mod.BUNDLED_KNOWLEDGE_PACKAGE_RAW === 'string' &&
-      mod.BUNDLED_KNOWLEDGE_PACKAGE_RAW.trim().length > 0
-      ? mod.BUNDLED_KNOWLEDGE_PACKAGE_RAW
-      : null;
-  } catch {
-    return null;
-  }
+  const { BUNDLED_KNOWLEDGE_PACKAGE_RAW: raw } = await import('virtual:nurnote-bundled-knowledge');
+  if (raw === null) return null;
+  if (typeof raw !== 'string' || !raw.trim()) throw new Error('内置知识库为空');
+  return raw;
 }

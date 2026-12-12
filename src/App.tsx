@@ -116,7 +116,7 @@ export default function App() {
 
   // Once-per-launch async official GitHub Release check for Android APK (never blocks startup)
   useEffect(() => {
-    if (hasCheckedReleaseThisLaunch) return;
+    if (import.meta.env.MODE === 'private' || hasCheckedReleaseThisLaunch) return;
     hasCheckedReleaseThisLaunch = true;
     if (!isNativeAndroidApp()) return;
 
@@ -351,6 +351,21 @@ export default function App() {
     setActiveTab('practice');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  if (!store.storageHydrated) {
+    return (
+      <main className="min-h-dvh grid place-items-center bg-stone-50 p-6 text-center text-stone-800">
+        {store.startupError ? (
+          <section role="alert" className="max-w-md space-y-4">
+            <h1 className="text-xl font-semibold">学习记录或知识库加载失败</h1>
+            <p>{store.startupError}</p>
+            <p>请检查可用空间和存储权限，保留应用数据。若仍失败，请联系维护者核对安装包。</p>
+            <button className="rounded-xl bg-teal-700 px-5 py-3 text-white" onClick={() => window.location.reload()}>重新加载</button>
+          </section>
+        ) : <p role="status">正在加载学习记录和知识库…</p>}
+      </main>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#F6F8F9] dark:bg-[#0D1418] text-slate-900 dark:text-slate-100">

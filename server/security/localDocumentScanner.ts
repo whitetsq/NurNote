@@ -1,5 +1,5 @@
 import fs from 'fs';
-import { checkExtractedTextPrivacy, checkImagePrecheckPrivacy } from './privacyGuard';
+import { checkExtractedTextPrivacy, checkImagePrecheckPrivacy } from './privacyGuard.ts';
 
 const MAX_DECODED_BYTES = 10 * 1024 * 1024; // 10 MB
 

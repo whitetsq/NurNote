@@ -11,13 +11,13 @@ import {
   verifyAccessToken,
   verifyInviteCode,
   type AuthConfig,
-} from './server/security/auth';
+} from './server/security/auth.ts';
 import {
   extractLocalPdfText,
   LocalScanError,
   scanImageLocallyForPrivacy,
   type LocalImageScanResult,
-} from './server/security/localDocumentScanner';
+} from './server/security/localDocumentScanner.ts';
 import {
   checkAnalyzeMistakeOutputPrivacy,
   checkAnalyzeMistakePrivacy,
@@ -29,8 +29,8 @@ import {
   checkGeneratedCardsOutputPrivacy,
   checkPodcastScriptPrivacy,
   checkSynthesizePodcastPrivacy,
-} from './server/security/privacyGuard';
-import { AiQuotaGuard } from './server/security/rateLimit';
+} from './server/security/privacyGuard.ts';
+import { AiQuotaGuard } from './server/security/rateLimit.ts';
 import {
   AnalyzeMistakeRequestSchema,
   AnalyzeMistakeResponseSchema,
@@ -43,8 +43,8 @@ import {
   GenerateCaseResponseSchema,
   GeneratePodcastRequestSchema,
   GeneratePodcastResponseSchema,
-} from './src/schemas/aiSchemas';
-import { extractJsonFromLlmText, resolveAiProviders } from './src/utils/aiProvider';
+} from './src/schemas/aiSchemas.ts';
+import { extractJsonFromLlmText, resolveAiProviders } from './src/utils/aiProvider.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

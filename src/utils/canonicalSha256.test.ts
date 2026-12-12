@@ -97,11 +97,7 @@ test('verifyExternalPackageIntegrity accepts valid canonical SHA-256 and rejects
   }
 });
 
-test('matches real private beta-0.1 package_sha256 exactly when local private pack is present', (t) => {
-  if (!fs.existsSync(LOCAL_PRIVATE_BETA_PATH)) {
-    t.skip('Private beta pack is intentionally excluded from public repo');
-    return;
-  }
+if (process.env.NURNOTE_PRIVATE_TEST === '1') test('matches real private beta-0.1 package_sha256 exactly when local private pack is present', () => {
 
   const raw = fs.readFileSync(LOCAL_PRIVATE_BETA_PATH, 'utf8');
   const parsed = JSON.parse(raw) as Record<string, unknown>;

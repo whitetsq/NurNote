@@ -121,6 +121,62 @@ export const ExternalFeedbackContractSchema = z.object({
   privacy: z.string().trim().min(1).max(400),
 });
 
+const SyllabusNode = z
+  .object({
+    id: z.string().trim().min(1).max(180).refine(id => !(id in Object.prototype)),
+    parent_id: z.string().trim().min(1).max(180).nullable().optional(),
+    level: z.string().trim().max(40).optional(),
+    title: z.string().trim().min(1).max(300),
+    code: z.string().trim().max(60).optional(),
+    requirement: z.string().trim().max(40).optional(),
+    exam_subjects: z.array(ExternalNursingSubjectSchema).max(4).optional(),
+    order: z.number().int().min(0).optional(),
+    revision: z.number().int().min(1).optional(),
+  })
+  .passthrough();
+
+const QuizQuestion = z
+  .object({
+    id: z.string().trim().min(1).max(180).refine(id => !(id in Object.prototype)),
+    fact_id: z.string().trim().max(180).optional(),
+    candidate_id: z.string().trim().max(180).optional(),
+    question_type: z.string().trim().max(40).optional(),
+    stem: z.string().trim().min(1).max(2000),
+    options: z.array(z.string().trim().min(1).max(600)).min(2).max(10),
+    correct_index: z.number().int().min(0).max(9),
+    correct_answer: z.string().trim().max(400).optional(),
+    explanation: z.string().trim().max(3000).optional(),
+    exam_subjects: z.array(ExternalNursingSubjectSchema).max(4).optional(),
+    revision: z.number().int().min(1).optional(),
+    review_status: z.string().trim().max(160).optional(),
+    production_release_status: z.string().trim().max(80).optional(),
+  })
+  .passthrough()
+  .superRefine((q, ctx) => {
+    const index = q.correct_index;
+    const answer = q.correct_answer;
+    if (index >= q.options.length || (answer !== undefined &&
+        answer !== q.options[index] && answer.toUpperCase() !== String.fromCharCode(65 + index))) {
+      ctx.addIssue({ code: 'custom', message: '答案与选项不一致或索引越界' });
+    }
+  });
+
+const ClinicalCase = z
+  .object({
+    id: z.string().trim().min(1).max(180).refine(id => !(id in Object.prototype)),
+    candidate_id: z.string().trim().max(180).optional(),
+    fact_ids: z.array(z.string().trim().min(1).max(180)).optional(),
+    title: z.string().trim().min(1).max(300),
+    department: z.string().trim().max(120).optional(),
+    exam_subjects: z.array(ExternalNursingSubjectSchema).max(4).optional(),
+    vignette: z.string().trim().min(1).max(4000),
+    questions: z.array(QuizQuestion).min(1),
+    revision: z.number().int().min(1).optional(),
+    review_status: z.string().trim().max(160).optional(),
+    production_release_status: z.string().trim().max(80).optional(),
+  })
+  .passthrough();
+
 export const ExternalKnowledgePackageInputSchema = z
   .object({
     schema_version: z.string().trim().min(1).max(80),
@@ -163,69 +219,51 @@ export const ExternalKnowledgePackageInputSchema = z
     sources: z.record(z.string().min(1), ExternalKnowledgeSourceSchema),
     facts: z.array(ExternalKnowledgeFactSchema),
     cards: z.array(ExternalKnowledgeCardInputSchema),
-    syllabus_nodes: z
-      .array(
-        z
-          .object({
-            id: z.string().trim().min(1).max(180),
-            parent_id: z.string().trim().max(180).nullable().optional(),
-            level: z.string().trim().max(40).optional(),
-            title: z.string().trim().min(1).max(300),
-            code: z.string().trim().max(60).optional(),
-            requirement: z.string().trim().max(40).optional(),
-            exam_subjects: z.array(ExternalNursingSubjectSchema).max(4).optional(),
-            order: z.number().int().min(0).optional(),
-            revision: z.number().int().min(1).optional(),
-          })
-          .passthrough()
-      )
-      .optional(),
-    questions: z
-      .array(
-        z
-          .object({
-            id: z.string().trim().min(1).max(180),
-            fact_id: z.string().trim().max(180).optional(),
-            candidate_id: z.string().trim().max(180).optional(),
-            question_type: z.string().trim().max(40).optional(),
-            stem: z.string().trim().min(1).max(2000),
-            options: z.array(z.string().trim().min(1).max(600)).min(2).max(10),
-            correct_index: z.number().int().min(0).max(9).optional(),
-            correct_answer: z.string().trim().max(400).optional(),
-            explanation: z.string().trim().max(3000).optional(),
-            exam_subjects: z.array(ExternalNursingSubjectSchema).max(4).optional(),
-            revision: z.number().int().min(1).optional(),
-            review_status: z.string().trim().max(160).optional(),
-            production_release_status: z.string().trim().max(80).optional(),
-          })
-          .passthrough()
-      )
-      .optional(),
-    cases: z
-      .array(
-        z
-          .object({
-            id: z.string().trim().min(1).max(180),
-            candidate_id: z.string().trim().max(180).optional(),
-            fact_ids: z.array(z.string().trim().min(1).max(180)).optional(),
-            title: z.string().trim().min(1).max(300),
-            department: z.string().trim().max(120).optional(),
-            exam_subjects: z.array(ExternalNursingSubjectSchema).max(4).optional(),
-            vignette: z.string().trim().min(1).max(4000),
-            questions: z.array(z.any()).optional(),
-            revision: z.number().int().min(1).optional(),
-            review_status: z.string().trim().max(160).optional(),
-            production_release_status: z.string().trim().max(80).optional(),
-          })
-          .passthrough()
-      )
-      .optional(),
+    syllabus_nodes: z.array(SyllabusNode).optional(),
+    questions: z.array(QuizQuestion).optional(),
+    cases: z.array(ClinicalCase).optional(),
     revoked_fact_ids: z.array(z.string().trim().min(1).max(180)).optional(),
     revoked_card_ids: z.array(z.string().trim().min(1).max(180)).optional(),
     revocations: z.array(ExternalRevocationEntrySchema).optional(),
     feedback_contract: ExternalFeedbackContractSchema.optional(),
   })
   .superRefine((pkg, ctx) => {
+    const ids = new Set<string>();
+    const nodes = new Map(pkg.syllabus_nodes?.map(n => [n.id, n.parent_id]));
+    const candidates = new Map(pkg.facts.map(f => [f.id, f.candidate_id]));
+    const candidateIds = new Set(candidates.values());
+    const invalid = (message: string) => ctx.addIssue({ code: 'custom', message });
+    const questions = [...(pkg.questions ?? []), ...(pkg.cases ?? []).flatMap(c => c.questions)];
+    for (const item of [...(pkg.syllabus_nodes ?? []), ...questions, ...(pkg.cases ?? [])]) {
+      if (ids.has(item.id)) invalid('扩展资源 ID 重复 ' + item.id);
+      ids.add(item.id);
+      if (item.candidate_id !== undefined && !candidateIds.has(String(item.candidate_id))) {
+        invalid('未知考点 ' + item.id);
+      }
+    }
+    for (const q of questions) {
+      if (q.fact_id !== undefined && (!candidates.has(q.fact_id) ||
+          (q.candidate_id !== undefined && candidates.get(q.fact_id) !== q.candidate_id))) {
+        invalid('题目知识引用无效 ' + q.id);
+      }
+    }
+    for (const c of pkg.cases ?? []) {
+      if (c.fact_ids?.some(id => !candidates.has(id))) invalid('病例知识引用无效 ' + c.id);
+    }
+    const done = new Set<string>();
+    for (const start of nodes.keys()) {
+      const chain = new Set<string>();
+      let id: string | null | undefined = start;
+      while (id && !done.has(id)) {
+        if (!nodes.has(id) || chain.has(id)) {
+          invalid('考纲节点不存在或层级循环 ' + id);
+          break;
+        }
+        chain.add(id);
+        id = nodes.get(id);
+      }
+      for (const key of chain) done.add(key);
+    }
     const hasRevocations =
       (pkg.revoked_fact_ids?.length ?? 0) > 0 ||
       (pkg.revoked_card_ids?.length ?? 0) > 0 ||
@@ -389,7 +427,7 @@ export const ExternalKnowledgeStoreSchema = z.object({
   sources: z.record(z.string().min(1), ExternalKnowledgeSourceSchema),
   facts: z.record(z.string().min(1), ExternalKnowledgeFactSchema),
   feedbacks: z.array(KnowledgeFeedbackRecordSchema),
-  syllabusNodes: z.record(z.string().min(1), z.any()).optional(),
-  questions: z.record(z.string().min(1), z.any()).optional(),
-  cases: z.record(z.string().min(1), z.any()).optional(),
+  syllabusNodes: z.record(z.string().min(1), SyllabusNode).optional(),
+  questions: z.record(z.string().min(1), QuizQuestion).optional(),
+  cases: z.record(z.string().min(1), ClinicalCase).optional(),
 });

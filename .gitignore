@@ -24,3 +24,8 @@ nurnote-signing/
 .private-packs/
 .playwright-cli/
 public/assets/aistudio/
+
+*.apk
+*.aab
+nurnote-knowledge-*.json
+bundled-knowledge.json

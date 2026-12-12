@@ -2,7 +2,7 @@ import { z } from 'zod';
 import {
   ExternalCardMetaSchema,
   ExternalKnowledgeStoreSchema,
-} from './externalKnowledgeSchema';
+} from './externalKnowledgeSchema.ts';
 
 export const NursingSubjectSchema = z.enum([
   '基础知识',

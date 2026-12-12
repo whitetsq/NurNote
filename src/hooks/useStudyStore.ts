@@ -91,7 +91,8 @@ export function createDefaultState(): PersistedState {
       lastStudiedEntryId: undefined,
     },
     knowledgeEntries: SEED_KNOWLEDGE_ENTRIES.map((entry) => ({ ...entry })),
-    cards: createSeedFlashcards(),
+    // Private first installs start with the verified deck only. Migration preserves saved cards.
+    cards: import.meta.env?.MODE === 'private' ? [] : createSeedFlashcards(),
     mistakes: SEED_MISTAKES.map((m) => ({
       ...m,
       verificationStatus: m.verificationStatus ?? 'builtin',
@@ -135,9 +136,8 @@ export function useStudyStore() {
   const [storageUsage, setStorageUsage] = useState<StorageUsageSnapshot>(() =>
     storageAdapter.measureUsage()
   );
-  const [storageHydrated, setStorageHydrated] = useState<boolean>(
-    () => !storageAdapter.isAsyncHydrationRequired
-  );
+  const [storageHydrated, setStorageHydrated] = useState(false);
+  const [startupError, setStartupError] = useState<string | null>(null);
   const [bundledKnowledgeStatus, setBundledKnowledgeStatus] =
     useState<BundledKnowledgeBootstrapStatus>('none');
 
@@ -157,6 +157,9 @@ export function useStudyStore() {
       if (storageAdapter.isAsyncHydrationRequired) {
         const hydrated = await storageAdapter.hydrateAsync();
         if (cancelled) return;
+        if (!storageAdapter.isAsyncHydrationRequired) {
+          throw new Error('无法读取 IndexedDB，请检查浏览器存储权限后重试。');
+        }
         latestUsage = hydrated.usage;
 
         if (hydrated.raw !== null) {
@@ -185,6 +188,7 @@ export function useStudyStore() {
 
         if (bundledRaw) {
           const boot = applyBundledKnowledgePackage(workingState, bundledRaw, new Date());
+          if (boot.status === 'error') throw new Error(boot.error || '内置知识库校验或合并失败');
           setBundledKnowledgeStatus(boot.status);
           if (boot.changed) {
             const writeRes = await storageAdapter.saveRawAsync(JSON.stringify(boot.nextState));
@@ -196,7 +200,7 @@ export function useStudyStore() {
               setState(boot.nextState);
               setStorageError(null);
             } else {
-              setStorageError(writeRes.error);
+              throw new Error(writeRes.error);
             }
           }
         }
@@ -204,7 +208,10 @@ export function useStudyStore() {
 
       setStorageUsage(latestUsage);
       setStorageHydrated(true);
-    })();
+    })().catch((error: unknown) => {
+      if (cancelled) return;
+      setStartupError(error instanceof Error ? error.message : '知识库加载失败');
+    });
 
     return () => {
       cancelled = true;
@@ -1041,6 +1048,7 @@ export function useStudyStore() {
   return {
     ...state,
     externalKnowledge: state.externalKnowledge ?? createEmptyExternalKnowledgeStore(),
+    startupError,
     bundledKnowledgeStatus,
     storageError,
     storageUsage,

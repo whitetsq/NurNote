@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { createDefaultState } from '../hooks/useStudyStore';
-import { PersistedStateSchema } from '../schemas/aiSchemas';
+import { readTrialPack } from '../../scripts/private-pack';
+import { StudyBackupSchema, PersistedStateSchema } from '../schemas/aiSchemas';
 import { applyBundledKnowledgePackage } from './bundledKnowledge';
 import { computeExternalPackageSha256 } from './canonicalSha256';
 import { createKnowledgeFeedbackRecord } from './externalKnowledge';
@@ -35,7 +36,7 @@ test('built-in bootstrap: public build (null pack) is a clean no-op', () => {
   assert.equal(res.nextState.cards.length, base.cards.length);
 });
 
-test('built-in bootstrap: first launch auto-initializes real 160-card pack and second launch is idempotent', () => {
+if (process.env.NURNOTE_PRIVATE_TEST === '1') test('built-in bootstrap: first launch auto-initializes real 160-card pack and second launch is idempotent', () => {
   assert.equal(
     fs.existsSync(LOCAL_PRIVATE_BETA_V02_PREVIEW1_PATH),
     true,
@@ -83,7 +84,7 @@ test('built-in bootstrap: first launch auto-initializes real 160-card pack and s
   assert.equal(secondLaunch.nextState.cards.length, baseCount + 160);
 });
 
-test('built-in bootstrap: upgrading built-in V0.1 -> V0.2-preview1 preserves user FSRS history, stars, pauses, and feedback', () => {
+if (process.env.NURNOTE_PRIVATE_TEST === '1') test('built-in bootstrap: upgrading built-in 50 -> 160 -> 200 + backup preserves user FSRS history, stars, pauses, and feedback', () => {
   assert.equal(fs.existsSync(LOCAL_PRIVATE_BETA_V01_PATH), true);
   assert.equal(fs.existsSync(LOCAL_PRIVATE_BETA_V02_PREVIEW1_PATH), true);
 
@@ -157,6 +158,29 @@ test('built-in bootstrap: upgrading built-in V0.1 -> V0.2-preview1 preserves use
   assert.equal(v02Upgrade.nextState.externalKnowledge!.feedbacks.length, 1);
   assert.equal(v02Upgrade.nextState.externalKnowledge!.feedbacks[0].id, fb.id);
 
+  const raw200 = readTrialPack().raw;
+  const fresh = applyBundledKnowledgePackage(base, raw200);
+  assert.equal(fresh.status, 'initialized', fresh.error);
+  const upgrade = applyBundledKnowledgePackage(v02Upgrade.nextState, raw200);
+  assert.equal(upgrade.status, 'upgraded', upgrade.error);
+  assert.equal(upgrade.summary?.addedCards, 40);
+  const backup = StudyBackupSchema.parse({
+    schemaVersion: 3, exportedAt: new Date().toISOString(), data: JSON.parse(JSON.stringify(upgrade.nextState)),
+  });
+  const restored = migrateStudyState(backup.data as unknown as Partial<typeof base>, base);
+  for (const state of [fresh.nextState, upgrade.nextState, restored]) {
+    const cards = state.cards.filter(c => c.source === 'external-pack');
+    assert.equal(cards.length, 200);
+    assert.equal(new Set(cards.map(c => c.externalMeta?.candidateId)).size, 75);
+    assert.deepEqual(['基础知识', '相关专业知识', '专业知识', '专业实践能力'].map(
+      subject => cards.filter(c => c.subject === subject).length), [80, 23, 71, 26]);
+    assert.equal(applyBundledKnowledgePackage(state, raw200).status, 'up-to-date');
+  }
+  assert.deepEqual(restored.cards.find(c => c.id === reviewedId)?.fsrs, afterReviewed.fsrs);
+  assert.equal(restored.cards.find(c => c.id === starredId)?.starred, true);
+  assert.equal(restored.cards.find(c => c.id === pausedId)?.suspended, true);
+  assert.equal(restored.externalKnowledge?.feedbacks[0].id, fb.id);
+
   // Also verify older bundled pack (V0.1) will never downgrade an installed V0.2-preview1
   const downgradeAttempt = applyBundledKnowledgePackage(
     v02Upgrade.nextState,
@@ -168,8 +192,8 @@ test('built-in bootstrap: upgrading built-in V0.1 -> V0.2-preview1 preserves use
   assert.equal(downgradeAttempt.nextState.cards.length, baseCount + 160);
 });
 
-test('forward-compatible built-in schema: syllabus_nodes, questions (MCQ), and cases persist cleanly across validation and migration', () => {
-  const unsignedPack = {
+function fixture() {
+  return {
     schema_version: 'nurnote.knowledge.package.v1',
     package_id: 'nurnote-private-beta-20261220-v03-preview1',
     package_family: 'nurnote-private-beta',
@@ -297,7 +321,36 @@ test('forward-compatible built-in schema: syllabus_nodes, questions (MCQ), and c
     ],
   };
 
-  const signedRaw = JSON.stringify(signPackage(unsignedPack));
+}
+
+test('synthetic bootstrap: initialize, repeat and upgrade without losing learner state', () => {
+  const v1 = fixture();
+  v1.package_id = 'synthetic-v1';
+  v1.package_family = 'synthetic';
+  const first = JSON.stringify(signPackage(v1));
+  const boot = applyBundledKnowledgePackage(createDefaultState(), first);
+  assert.equal(boot.status, 'initialized', boot.error);
+  assert.equal(applyBundledKnowledgePackage(boot.nextState, first).status, 'up-to-date');
+  const card = boot.nextState.cards.find(c => c.externalMeta)!;
+  card.starred = true;
+  card.suspended = true;
+  card.fsrs.reps = 2;
+  const v2 = structuredClone(v1);
+  v2.release_sequence++;
+  v2.package_id = 'synthetic-v2';
+  v2.cards.push({ ...v1.cards[0], id: 'extra' });
+  v2.counts.cards++;
+  const upgrade = applyBundledKnowledgePackage(boot.nextState, JSON.stringify(signPackage(v2)));
+  assert.equal(upgrade.status, 'upgraded', upgrade.error);
+  assert.equal(upgrade.summary?.addedCards, 1);
+  const saved = upgrade.nextState.cards.find(c => c.id === card.id)!;
+  assert.ok(saved.starred && saved.suspended && saved.fsrs.reps === 2);
+  assert.equal(applyBundledKnowledgePackage(upgrade.nextState, first).status, 'newer-installed');
+  assert.equal(applyBundledKnowledgePackage(boot.nextState, first.replace('synthetic-v1', 'tampered')).status, 'error');
+});
+
+test('forward-compatible built-in schema: syllabus_nodes, questions (MCQ), and cases persist cleanly across validation and migration', () => {
+  const signedRaw = JSON.stringify(signPackage(fixture()));
   const base = createDefaultState();
   const res = applyBundledKnowledgePackage(base, signedRaw, new Date('2026-12-20T08:00:00Z'));
 
@@ -319,4 +372,48 @@ test('forward-compatible built-in schema: syllabus_nodes, questions (MCQ), and c
   assert.equal(Object.keys(migrated.externalKnowledge?.syllabusNodes ?? {}).length, 2);
   assert.equal(Object.keys(migrated.externalKnowledge?.questions ?? {}).length, 1);
   assert.equal(Object.keys(migrated.externalKnowledge?.cases ?? {}).length, 1);
+});
+
+test('rejects malformed, duplicate and dangling extension data before installing any cards', () => {
+  for (const mutate of [
+    (p: ReturnType<typeof fixture>) => p.questions.push(p.questions[0]),
+    (p: ReturnType<typeof fixture>) => p.questions[0].correct_index = 4,
+    (p: ReturnType<typeof fixture>) => p.questions[0].correct_answer = 'C',
+    (p: ReturnType<typeof fixture>) => p.questions[0].fact_id = 'missing',
+    (p: ReturnType<typeof fixture>) => p.cases[0].fact_ids.push('missing'),
+    (p: ReturnType<typeof fixture>) => p.cases[0].questions[0].options = [],
+    (p: ReturnType<typeof fixture>) => p.cases[0].questions[0].id = p.questions[0].id,
+    (p: ReturnType<typeof fixture>) => p.syllabus_nodes[0].parent_id = p.syllabus_nodes[1].id,
+    (p: ReturnType<typeof fixture>) => p.syllabus_nodes[1].parent_id = 'unknown',
+  ]) {
+    const pack = fixture();
+    mutate(pack);
+    const base = createDefaultState();
+    const result = applyBundledKnowledgePackage(base, JSON.stringify(signPackage(pack)));
+    assert.equal(result.status, 'error');
+    assert.equal(result.nextState, base);
+  }
+});
+
+test('extension ownership and revision checks survive migration', () => {
+  const raw = (p: ReturnType<typeof fixture>) => JSON.stringify(signPackage(p));
+  const base = createDefaultState();
+  const first = applyBundledKnowledgePackage(base, raw(fixture()));
+  const state = migrateStudyState(JSON.parse(JSON.stringify(first.nextState)), base);
+  const p = fixture();
+  p.package_id += '-next';
+  p.release_sequence++;
+  p.questions[0].stem += ' amended';
+  assert.equal(applyBundledKnowledgePackage(state, raw(p)).status, 'error');
+  p.questions[0].revision++;
+  const updated = applyBundledKnowledgePackage(state, raw(p));
+  assert.equal(updated.status, 'upgraded', updated.error);
+  p.release_sequence++;
+  p.questions[0].revision--;
+  assert.equal(applyBundledKnowledgePackage(updated.nextState, raw(p)).status, 'error');
+  const other = { ...p, package_family: 'other', package_id: 'other-v1',
+    facts: [], cards: [], questions: [], cases: [], counts: undefined };
+  const conflict = applyBundledKnowledgePackage(state, JSON.stringify(signPackage(other)));
+  assert.equal(conflict.status, 'error');
+  assert.match(conflict.error!, /来源冲突/);
 });

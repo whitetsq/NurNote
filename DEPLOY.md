@@ -53,3 +53,22 @@ NODE_ENV=production npx tsx server.ts
    - `npm run lint`（TypeScript 类型检查）与 `npm test`（单元测试）
    - HTTPS-only 生产构建与 Release 签名（正式 Tag 缺少签名密钥时直接中止，绝不降级为 Debug 包）
    - `apksigner verify` 证书验签与生成 `.apk.sha256` 校验文件，一并发布到 GitHub Release。
+
+## 本地私有试学版
+
+公开环境使用 Node 22.14+、`npm ci`、`npm run build` 和 `npm start`，端口 3000。
+普通构建始终不读私有包。AI Studio 从 GitHub 同步后可继续使用原有入口。
+私有版禁止上传到公开 Web、GitHub Actions 制品和 Release。
+
+在本机设置 JDK 21（PATH 中包含 java 和 jar）及 ANDROID_HOME（API 35，Build Tools 35.0.0 和 34.0.0）。
+将以下三个原始 JSON 放在忽略目录 `.private-packs/` 中：
+
+- `nurnote-knowledge-beta-0.1.json`
+- `nurnote-knowledge-beta-0.2-preview1.json`
+- `nurnote-knowledge-beta-0.2-preview2.json`
+
+运行 `npm run test:private` 验证真实升级，再用 `npm run apk:private` 完成验收、构建和签名验证。
+可通过 `NURNOTE_BUNDLED_KNOWLEDGE_PACK` 指定当前包路径。版本及摘要固定在 `scripts/private-pack.ts`。
+`release-output/` 下的私有 Web、调试签名 APK、摘要和报告仅供本地使用。
+试学版包名为 `com.nurnote.app.trial`，与公开版存储隔离。需要保留同一调试签名才能覆盖安装。
+扩展题库和病例目前仅支持导入校验与存储，尚未接入答题和判分。
